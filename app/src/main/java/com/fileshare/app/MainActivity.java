@@ -186,7 +186,7 @@ public class MainActivity extends Activity {
         }
 
         set(R.id.sharedTitle, "Shared Files  (" + AndroidStore.SHARED.size() + ")");
-        findViewById(R.id.clear).setVisibility(AndroidStore.SHARED.isEmpty() ? View.GONE : View.VISIBLE);
+        findViewById(R.id.clear).setVisibility(AndroidStore.SHARED.isEmpty() ? View.INVISIBLE : View.VISIBLE);
         LinearLayout shared = (LinearLayout) findViewById(R.id.sharedList);
         shared.removeAllViews();
         for (TransferServer.Item i : AndroidStore.SHARED) {
