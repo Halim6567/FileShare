@@ -43,6 +43,8 @@ curl -s -m 120 -b jar -T up.bin "$URL/upload?name=coronation-video.mp4"; echo
 adb pull /sdcard/Download/FileShare/coronation-video.mp4 back.bin
 cmp up.bin back.bin && log "PASS upload to phone" || log "FAIL upload to phone"
 
+head -c 3000000 /dev/urandom > song.mp3
+curl -s -m 60 -b jar -T song.mp3 "$URL/upload?name=morning-song.mp3"; echo
 adb shell input swipe 500 1900 500 300 400
 shot 3-lists
 adb shell input swipe 500 300 500 2000 200
@@ -54,7 +56,7 @@ adb shell input swipe 500 300 500 2000 200
 shot 4-stopped
 curl -s -m 5 $URL/ >/dev/null && log "FAIL server still up after stop" || log "PASS stop sharing"
 
-read -r X Y <<< "$(node pick center)"
+read -r X Y <<< "$(node pickFiles center)"
 adb shell input tap $X $Y
 shot 5-picker
 adb shell dumpsys activity activities | grep -m1 -E 'ResumedActivity' | grep -qi documentsui && log "PASS file picker opens" || log "FAIL file picker"
