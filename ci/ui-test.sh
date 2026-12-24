@@ -27,7 +27,7 @@ adb push photo.png /sdcard/Pictures/royal-wedding-photo.png
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/royal-wedding-photo.png
 sleep 5
 MID=$(adb shell content query --uri content://media/external/images/media --projection _id:_display_name | grep royal-wedding | sed -E 's/.*_id=([0-9]+).*/\1/' | head -1)
-adb shell am start -W -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://media/external/images/media/$MID --grant-read-uri-permission -n $PKG/.MainActivity
+adb shell am start -W -a android.intent.action.SEND -t image/png -d content://media/external/images/media/$MID --eu android.intent.extra.STREAM content://media/external/images/media/$MID --grant-read-uri-permission -n $PKG/.MainActivity
 shot 2-sharing
 PIN=$(node pin text)
 adb forward tcp:18080 tcp:8080
@@ -53,6 +53,13 @@ adb shell input tap $X $Y
 adb shell input swipe 500 300 500 2000 200
 shot 4-stopped
 curl -s -m 5 $URL/ >/dev/null && log "FAIL server still up after stop" || log "PASS stop sharing"
+
+read -r X Y <<< "$(node pick center)"
+adb shell input tap $X $Y
+shot 5-picker
+adb shell dumpsys activity activities | grep -m1 -E 'ResumedActivity' | grep -qi documentsui && log "PASS file picker opens" || log "FAIL file picker"
+adb shell input keyevent BACK
+sleep 2
 
 adb logcat -d -s AndroidRuntime:E > shots/crash.txt
 grep -q FATAL shots/crash.txt && log "FAIL crash" || log "PASS no crash"
