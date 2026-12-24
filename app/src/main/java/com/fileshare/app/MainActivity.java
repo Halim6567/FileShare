@@ -211,6 +211,7 @@ public class MainActivity extends Activity {
                 other.append("If that fails, try http://").append(ips.get(i)).append(':').append(s.port()).append('\n');
             }
             set(R.id.alternates, other.toString().trim());
+            findViewById(R.id.alternates).setVisibility(ips.size() > 1 ? View.VISIBLE : View.GONE);
         }
 
         set(R.id.sharedTitle, "Sharing  \u00B7  " + AndroidStore.SHARED.size());
