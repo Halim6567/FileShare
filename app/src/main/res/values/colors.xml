@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="royal">#1E1757</color>
+    <color name="night">#080B1F</color>
+    <color name="card">#CC151A42</color>
+    <color name="gold">#D4AF37</color>
+    <color name="gold_light">#F5DF94</color>
+    <color name="gold_dark">#B08A24</color>
+    <color name="gold_line">#66D4AF37</color>
+    <color name="gold_wash">#1FD4AF37</color>
+    <color name="ivory">#F7F1DF</color>
+    <color name="muted">#A9A7C6</color>
+</resources>

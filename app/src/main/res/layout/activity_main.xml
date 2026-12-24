@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_screen"
+    android:fillViewport="true"
+    android:fitsSystemWindows="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <ImageView
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_crown" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:letterSpacing="0.14"
+            android:tag="title"
+            android:text="FileShare"
+            android:textColor="@color/gold_light"
+            android:textSize="32sp" />
+
+        <TextView style="@style/Note" android:text="Private transfer  ◆  No internet needed" />
+
+        <LinearLayout style="@style/Card" android:gravity="center_horizontal">
+
+            <TextView
+                android:id="@+id/status"
+                style="@style/Heading"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill"
+                android:paddingHorizontal="18dp"
+                android:paddingVertical="7dp"
+                android:tag="title"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/hint"
+                style="@style/Note"
+                android:layout_marginTop="14dp"
+                android:textSize="17sp" />
+
+            <LinearLayout
+                android:id="@+id/connect"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/qr"
+                    android:layout_width="230dp"
+                    android:layout_height="230dp"
+                    android:layout_marginTop="18dp"
+                    android:background="@drawable/bg_qr"
+                    android:contentDescription="QR code to connect"
+                    android:padding="8dp" />
+
+                <TextView style="@style/Note" android:layout_marginTop="14dp"
+                    android:text="Scan the code, or open this address" />
+
+                <TextView
+                    android:id="@+id/url"
+                    style="@style/Note"
+                    android:textColor="@color/ivory"
+                    android:textIsSelectable="true"
+                    android:textSize="19sp" />
+
+                <TextView style="@style/Heading" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:layout_marginTop="14dp"
+                    android:tag="title" android:text="PIN" />
+
+                <TextView
+                    android:id="@+id/pin"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:letterSpacing="0.22"
+                    android:tag="title"
+                    android:textColor="@color/gold_light"
+                    android:textIsSelectable="true"
+                    android:textSize="36sp" />
+
+                <TextView android:id="@+id/alternates" style="@style/Note" android:textSize="13sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/pick"
+            style="@style/RoyalButton"
+            android:background="@drawable/bg_button_gold"
+            android:tag="title"
+            android:text="Select Files"
+            android:textColor="@color/night" />
+
+        <Button
+            android:id="@+id/toggle"
+            style="@style/RoyalButton"
+            android:background="@drawable/bg_button_outline"
+            android:tag="title"
+            android:textColor="@color/gold_light" />
+
+        <LinearLayout style="@style/Card">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/sharedTitle"
+                    style="@style/Heading"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:tag="title" />
+
+                <TextView
+                    android:id="@+id/clear"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minHeight="40dp"
+                    android:gravity="center"
+                    android:paddingHorizontal="12dp"
+                    android:text="Clear all"
+                    android:textColor="@color/gold_light"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/sharedList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                android:id="@+id/receivedTitle"
+                style="@style/Heading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:tag="title" />
+
+            <LinearLayout
+                android:id="@+id/receivedList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+
+        <TextView style="@style/Note" android:layout_marginTop="18dp" android:layout_marginBottom="8dp"
+            android:text="Use the same Wi-Fi, or connect through one phone's hotspot." />
+    </LinearLayout>
+</ScrollView>

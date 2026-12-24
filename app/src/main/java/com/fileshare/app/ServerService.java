@@ -16,7 +16,7 @@ import android.widget.Toast;
 
 import java.io.IOException;
 
-/** অ্যাপ পেছনে থাকলেও ট্রান্সফার চালু রাখে। */
+/** Keeps transfers running while the app is in the background. */
 public class ServerService extends Service {
     static volatile TransferServer server;
 
@@ -37,9 +37,9 @@ public class ServerService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, "share") : new Notification.Builder(this);
-        Notification n = b.setSmallIcon(R.drawable.ic_launcher)
-                .setContentTitle("FileShare চালু আছে")
-                .setContentText("বন্ধ করতে অ্যাপ খুলুন")
+        Notification n = b.setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle("FileShare is on")
+                .setContentText("Tap to open or stop sharing")
                 .setContentIntent(open)
                 .setOngoing(true)
                 .build();
@@ -54,7 +54,7 @@ public class ServerService extends Service {
             try {
                 s.start();
             } catch (IOException e) {
-                Toast.makeText(this, "চালু করা যায়নি: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Could not start: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 stopSelf();
                 return START_NOT_STICKY;
             }

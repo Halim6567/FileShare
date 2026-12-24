@@ -6,17 +6,15 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.view.Gravity;
+import android.text.format.Formatter;
 import android.view.View;
-import android.widget.Button;
+import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -32,70 +30,43 @@ import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int PICK = 1;
+    private static final int MAX_ROWS = 50;
 
-    private Button toggle;
-    private ImageView qr;
-    private TextView info, files;
+    private Typeface titleFont, bodyFont;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int p = (int) (16 * getResources().getDisplayMetrics().density);
-        box.setPadding(p, p, p, p);
+        setContentView(R.layout.activity_main);
+        titleFont = Typeface.createFromAsset(getAssets(), "title.ttf");
+        bodyFont = Typeface.createFromAsset(getAssets(), "body.ttf");
+        applyFonts(findViewById(R.id.root));
 
-        TextView title = text(box, 24);
-        title.setText("FileShare");
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        text(box, 14).setText("দুই ডিভাইস একই Wi-Fi-তে রাখুন, অথবা এক ফোনের হটস্পটে অন্যটি যুক্ত করুন। ইন্টারনেট লাগে না।");
-
-        button(box, "ফাইল বাছুন (ছবি, ভিডিও, অডিও, যেকোনো)", v -> pick());
-        toggle = button(box, "", v -> {
+        findViewById(R.id.pick).setOnClickListener(v -> pick());
+        findViewById(R.id.toggle).setOnClickListener(v -> {
             if (ServerService.server == null) startSharing();
             else stopService(new Intent(this, ServerService.class));
         });
-
-        qr = new ImageView(this);
-        qr.setAdjustViewBounds(true);
-        box.addView(qr);
-        info = text(box, 18);
-        info.setGravity(Gravity.CENTER_HORIZONTAL);
-        info.setTextIsSelectable(true);
-
-        files = text(box, 15);
-        button(box, "শেয়ার তালিকা মুছুন", v -> {
+        findViewById(R.id.clear).setOnClickListener(v -> {
             AndroidStore.SHARED.clear();
             refresh();
         });
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true);
-        scroll.addView(box);
-        setContentView(scroll);
 
         askPermissions();
         if (state == null) take(getIntent());
     }
 
-    private TextView text(LinearLayout box, int sp) {
-        TextView t = new TextView(this);
-        t.setTextSize(sp);
-        t.setPadding(0, 12, 0, 12);
-        box.addView(t);
-        return t;
-    }
-
-    private Button button(LinearLayout box, String label, View.OnClickListener click) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setOnClickListener(click);
-        box.addView(b);
-        return b;
+    private void applyFonts(View v) {
+        if (v instanceof TextView) {
+            ((TextView) v).setTypeface("title".equals(v.getTag()) ? titleFont : bodyFont);
+        } else if (v instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) v;
+            for (int i = 0; i < group.getChildCount(); i++) applyFonts(group.getChildAt(i));
+        }
     }
 
     private void askPermissions() {
@@ -112,7 +83,7 @@ public class MainActivity extends Activity {
     private void startSharing() {
         if (Build.VERSION.SDK_INT < 29
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "ফাইল গ্রহণ করতে Storage অনুমতি লাগবে", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Storage permission is needed to receive files", Toast.LENGTH_LONG).show();
             askPermissions();
         }
         Intent i = new Intent(this, ServerService.class);
@@ -142,7 +113,7 @@ public class MainActivity extends Activity {
         refresh();
     }
 
-    /** গ্যালারি বা অন্য অ্যাপ থেকে "Share" করলে। */
+    /** Files sent here with "Share" from the gallery or another app. */
     @SuppressWarnings("deprecation")
     private void take(Intent intent) {
         if (intent == null) return;
@@ -155,7 +126,7 @@ public class MainActivity extends Activity {
             if (list != null) uris.addAll(list);
         }
         for (Uri u : uris) {
-            // অন্য অ্যাপ আমাদের নিজস্ব ফাইল পড়িয়ে নিতে না পারে
+            // other apps must not make us read our own private files
             if ("content".equals(u.getScheme())) AndroidStore.add(this, u);
         }
         if (!uris.isEmpty() && ServerService.server == null) startSharing();
@@ -181,40 +152,86 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
-    // Activity বন্ধ হলে বাছা ফাইল পড়ার অনুমতি চলে যায়, তাই পেছনে সরানো হয়
+    // Finishing the activity would drop read access to the picked files
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() { moveTaskToBack(true); }
 
-    private void refresh() {
-        TransferServer s = ServerService.server;
-        toggle.setText(s == null ? "শেয়ার চালু করুন" : "শেয়ার বন্ধ করুন");
-        qr.setImageBitmap(null);
-        if (s == null) {
-            info.setText("");
-        } else {
-            List<String> ips = addresses();
-            if (ips.isEmpty()) {
-                info.setText("Wi-Fi বা হটস্পট চালু করুন, তারপর অ্যাপে ফিরে আসুন");
-            } else {
-                String base = "http://" + ips.get(0) + ":" + s.port();
-                qr.setImageBitmap(qrCode(base + "/?pin=" + s.pin()));
-                StringBuilder t = new StringBuilder("অন্য ডিভাইসে QR স্ক্যান করুন, অথবা ব্রাউজারে লিখুন:\n\n")
-                        .append(base).append("\nPIN: ").append(s.pin());
-                for (int i = 1; i < ips.size(); i++) {
-                    t.append("\n\nকাজ না করলে: http://").append(ips.get(i)).append(':').append(s.port());
-                }
-                info.setText(t);
-            }
-        }
-        StringBuilder t = new StringBuilder("শেয়ার করা ফাইল (" + AndroidStore.SHARED.size() + ")\n");
-        for (TransferServer.Item i : AndroidStore.SHARED) t.append("• ").append(i.name).append('\n');
-        t.append("\nএসেছে, Download/FileShare ফোল্ডারে (").append(AndroidStore.RECEIVED.size()).append(")\n");
-        for (String n : AndroidStore.RECEIVED) t.append("• ").append(n).append('\n');
-        files.setText(t);
+    private void set(int id, CharSequence value) {
+        ((TextView) findViewById(id)).setText(value);
     }
 
-    /** হটস্পট/Wi-Fi ঠিকানা আগে, মোবাইল ডেটা বাদ। */
+    private void refresh() {
+        TransferServer s = ServerService.server;
+        set(R.id.toggle, s == null ? "Start Sharing" : "Stop Sharing");
+        set(R.id.status, s == null ? "Sharing is off" : "\u25CF  Sharing is on");
+
+        List<String> ips = s == null ? new ArrayList<String>() : addresses();
+        findViewById(R.id.connect).setVisibility(ips.isEmpty() ? View.GONE : View.VISIBLE);
+        findViewById(R.id.hint).setVisibility(ips.isEmpty() ? View.VISIBLE : View.GONE);
+        if (s == null) {
+            set(R.id.hint, "Start sharing to reveal your QR code.");
+        } else if (ips.isEmpty()) {
+            set(R.id.hint, "Turn on Wi-Fi or your hotspot, then return to the app.");
+        } else {
+            String base = "http://" + ips.get(0) + ":" + s.port();
+            ((ImageView) findViewById(R.id.qr)).setImageBitmap(qrCode(base + "/?pin=" + s.pin()));
+            set(R.id.url, base);
+            set(R.id.pin, s.pin());
+            StringBuilder other = new StringBuilder();
+            for (int i = 1; i < ips.size(); i++) {
+                other.append("If that fails, try http://").append(ips.get(i)).append(':').append(s.port()).append('\n');
+            }
+            set(R.id.alternates, other.toString().trim());
+        }
+
+        set(R.id.sharedTitle, "Shared Files  (" + AndroidStore.SHARED.size() + ")");
+        findViewById(R.id.clear).setVisibility(AndroidStore.SHARED.isEmpty() ? View.GONE : View.VISIBLE);
+        LinearLayout shared = (LinearLayout) findViewById(R.id.sharedList);
+        shared.removeAllViews();
+        for (TransferServer.Item i : AndroidStore.SHARED) {
+            if (shared.getChildCount() >= MAX_ROWS) break;
+            addRow(shared, i.name, i.size < 0 ? "Ready to download" : Formatter.formatFileSize(this, i.size));
+        }
+        if (shared.getChildCount() == 0) addEmpty(shared, "No files selected yet.");
+        else addMore(shared, AndroidStore.SHARED.size() - MAX_ROWS);
+
+        set(R.id.receivedTitle, "Received  (" + AndroidStore.RECEIVED.size() + ")");
+        LinearLayout received = (LinearLayout) findViewById(R.id.receivedList);
+        received.removeAllViews();
+        for (int i = AndroidStore.RECEIVED.size() - 1; i >= 0 && received.getChildCount() < MAX_ROWS; i--) {
+            addRow(received, AndroidStore.RECEIVED.get(i), "Saved in Download/FileShare");
+        }
+        if (received.getChildCount() == 0) addEmpty(received, "Incoming files will appear here.");
+        else addMore(received, AndroidStore.RECEIVED.size() - MAX_ROWS);
+    }
+
+    private void addRow(LinearLayout list, String name, String meta) {
+        View row = getLayoutInflater().inflate(R.layout.row_file, list, false);
+        applyFonts(row);
+        int dot = name.lastIndexOf('.');
+        String ext = dot < 0 ? "" : name.substring(dot + 1).toUpperCase(Locale.US);
+        ((TextView) row.findViewById(R.id.badge)).setText(ext.isEmpty() || ext.length() > 4 ? "FILE" : ext);
+        ((TextView) row.findViewById(R.id.name)).setText(name);
+        ((TextView) row.findViewById(R.id.meta)).setText(meta);
+        list.addView(row);
+    }
+
+    private void addEmpty(LinearLayout list, String message) {
+        TextView t = new TextView(this);
+        t.setText(message);
+        t.setTypeface(bodyFont);
+        t.setTextSize(15);
+        t.setTextColor(getResources().getColor(R.color.muted, getTheme()));
+        t.setPadding(0, 24, 0, 0);
+        list.addView(t);
+    }
+
+    private void addMore(LinearLayout list, int hidden) {
+        if (hidden > 0) addEmpty(list, "and " + hidden + " more");
+    }
+
+    /** Hotspot and Wi-Fi addresses first; mobile data is skipped. */
     private static List<String> addresses() {
         List<String> wifi = new ArrayList<>(), other = new ArrayList<>();
         try {
@@ -239,7 +256,7 @@ public class MainActivity extends Activity {
             BitMatrix m = new QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, size, size);
             int[] px = new int[size * size];
             for (int y = 0; y < size; y++) {
-                for (int x = 0; x < size; x++) px[y * size + x] = m.get(x, y) ? Color.BLACK : Color.WHITE;
+                for (int x = 0; x < size; x++) px[y * size + x] = m.get(x, y) ? 0xFF10123A : 0xFFF7F1DF;
             }
             return Bitmap.createBitmap(px, size, size, Bitmap.Config.RGB_565);
         } catch (WriterException e) {

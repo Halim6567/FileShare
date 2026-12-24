@@ -7,12 +7,12 @@ import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** ছোট HTTP সার্ভার। শুধু Java ব্যবহার করে, তাই আলাদা করে টেস্ট করা যায়। */
+/** A small HTTP server in plain Java, so it can be tested off the phone. */
 public final class TransferServer {
 
     public static final class Item {
         public final String id, name, source;
-        public final long size; // -1 = অজানা
+        public final long size; // -1 = unknown
         public Item(String id, String name, long size, String source) {
             this.id = id; this.name = name; this.size = size; this.source = source;
         }
@@ -28,6 +28,8 @@ public final class TransferServer {
         List<Item> shared();
         InputStream open(Item item) throws IOException;
         Upload create(String name) throws IOException;
+        /** "title" or "body" web font, or null. */
+        default byte[] font(String name) { return null; }
     }
 
     private static final int MAX_HEADER = 16 * 1024;
@@ -102,7 +104,7 @@ public final class TransferServer {
             OutputStream out = new BufferedOutputStream(c.getOutputStream(), BUF);
             handle(in, out, c.getInetAddress().getHostAddress());
             out.flush();
-            // না-পড়া ডেটা থাকলে সাথে সাথে বন্ধ করলে ব্রাউজার উত্তর পায় না
+            // closing with unread data would stop the browser from seeing the reply
             c.shutdownOutput();
             c.setSoTimeout(2000);
             byte[] sink = new byte[BUF];
@@ -141,7 +143,12 @@ public final class TransferServer {
         Map<String, String> query = params(q < 0 ? "" : target.substring(q + 1));
         boolean authed = authed(h.get("cookie"));
 
-        if (method.equals("GET") && path.equals("/")) {
+        if (method.equals("GET") && (path.equals("/font/title") || path.equals("/font/body"))) {
+            byte[] font = store.font(path.substring(6));
+            if (font == null) { text(out, 404, "text/plain", "not found", null); return; }
+            head(out, 200, "Content-Type: font/ttf\r\nContent-Length: " + font.length + "\r\n");
+            out.write(font);
+        } else if (method.equals("GET") && path.equals("/")) {
             if (!authed && query.containsKey("pin")) { login(out, ip, query.get("pin")); return; }
             text(out, 200, "text/html", authed ? Pages.MAIN : Pages.login(""), null);
         } else if (method.equals("POST") && path.equals("/login")) {
@@ -202,9 +209,9 @@ public final class TransferServer {
         if (ok) {
             text(out, 303, "text/plain", "", "Location: /\r\nSet-Cookie: fs=" + session + "; Path=/; HttpOnly; SameSite=Strict\r\n");
         } else if (blocked) {
-            text(out, 429, "text/html", Pages.login("অনেকবার ভুল হয়েছে। ৫ মিনিট পরে চেষ্টা করুন, অথবা অ্যাপে শেয়ার বন্ধ করে আবার চালু করুন।"), null);
+            text(out, 429, "text/html", Pages.login("Too many attempts. Wait 5 minutes, or restart sharing in the app."), null);
         } else {
-            text(out, 403, "text/html", Pages.login("PIN ভুল হয়েছে"), null);
+            text(out, 403, "text/html", Pages.login("Wrong PIN. Please try again."), null);
         }
     }
 
@@ -286,7 +293,7 @@ public final class TransferServer {
         }
     }
 
-    /** ফোল্ডারের বাইরে লেখা ঠেকাতে নাম পরিষ্কার করা হয়। */
+    /** Cleans the name so nothing is written outside the folder. */
     static String safeName(String name) {
         if (name == null) name = "";
         name = name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_").trim();

@@ -12,6 +12,7 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -22,7 +23,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** শেয়ার করা ফাইল পড়া এবং আসা ফাইল Download/FileShare-এ রাখা। */
+/** Reads shared files and saves incoming ones to Download/FileShare. */
 final class AndroidStore implements TransferServer.Store {
     static final List<TransferServer.Item> SHARED = new CopyOnWriteArrayList<>();
     static final List<String> RECEIVED = new CopyOnWriteArrayList<>();
@@ -55,6 +56,18 @@ final class AndroidStore implements TransferServer.Store {
 
     @Override
     public List<TransferServer.Item> shared() { return SHARED; }
+
+    @Override
+    public byte[] font(String name) {
+        try (InputStream in = context.getAssets().open(name + ".ttf")) {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            byte[] buf = new byte[16 * 1024];
+            for (int n; (n = in.read(buf)) != -1; ) all.write(buf, 0, n);
+            return all.toByteArray();
+        } catch (IOException e) {
+            return null;
+        }
+    }
 
     @Override
     public InputStream open(TransferServer.Item item) throws IOException {
