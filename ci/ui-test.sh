@@ -18,6 +18,10 @@ PY
 
 adb install -g app/build/outputs/apk/debug/app-debug.apk || { log "FAIL install"; exit 1; }
 adb logcat -c
+# the emulator's own launcher can hang after boot and cover the screen
+adb shell settings put global hide_error_dialogs 1
+adb shell am force-stop com.google.android.apps.nexuslauncher
+sleep 20
 adb shell am start -W -n $PKG/.MainActivity
 shot 1-idle
 
