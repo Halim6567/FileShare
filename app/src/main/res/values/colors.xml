@@ -1,13 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="royal">#1E1757</color>
-    <color name="night">#080B1F</color>
-    <color name="card">#CC151A42</color>
-    <color name="gold">#D4AF37</color>
-    <color name="gold_light">#F5DF94</color>
-    <color name="gold_dark">#B08A24</color>
-    <color name="gold_line">#66D4AF37</color>
-    <color name="gold_wash">#1FD4AF37</color>
-    <color name="ivory">#F7F1DF</color>
-    <color name="muted">#A9A7C6</color>
+    <color name="teal_dark">#0B8A82</color>
+    <color name="teal">#14B8A6</color>
+    <color name="sky">#38BDF8</color>
+    <color name="bg">#F2FAF9</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#12313A</color>
+    <color name="muted">#5C7A81</color>
+    <color name="mint">#DDF6F1</color>
+    <color name="teal_text">#08746D</color>
+    <color name="coral">#D93A43</color>
+    <color name="coral_bg">#FFE9EA</color>
+    <color name="photo">#E8487A</color>
+    <color name="photo_bg">#FFE7EF</color>
+    <color name="video">#7A57DD</color>
+    <color name="video_bg">#EEE9FF</color>
+    <color name="music">#D97B00</color>
+    <color name="music_bg">#FFF1D8</color>
+    <color name="file">#1580CC</color>
+    <color name="file_bg">#E1F2FF</color>
+    <color name="apk">#27934A</color>
+    <color name="apk_bg">#E2F6E7</color>
 </resources>

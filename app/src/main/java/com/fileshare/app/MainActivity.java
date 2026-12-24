@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
@@ -13,6 +14,7 @@ import android.os.Bundle;
 import android.text.format.Formatter;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.MimeTypeMap;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -36,17 +38,22 @@ public class MainActivity extends Activity {
     private static final int PICK = 1;
     private static final int MAX_ROWS = 50;
 
-    private Typeface titleFont, bodyFont;
+    private Typeface titleFont, mediumFont, bodyFont;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.activity_main);
         titleFont = Typeface.createFromAsset(getAssets(), "title.ttf");
+        mediumFont = Typeface.createFromAsset(getAssets(), "medium.ttf");
         bodyFont = Typeface.createFromAsset(getAssets(), "body.ttf");
         applyFonts(findViewById(R.id.root));
+        fitSystemBars();
 
-        findViewById(R.id.pick).setOnClickListener(v -> pick());
+        findViewById(R.id.pickPhotos).setOnClickListener(v -> pick("image/*"));
+        findViewById(R.id.pickVideos).setOnClickListener(v -> pick("video/*"));
+        findViewById(R.id.pickMusic).setOnClickListener(v -> pick("audio/*"));
+        findViewById(R.id.pickFiles).setOnClickListener(v -> pick("*/*"));
         findViewById(R.id.toggle).setOnClickListener(v -> {
             if (ServerService.server == null) startSharing();
             else stopService(new Intent(this, ServerService.class));
@@ -60,9 +67,24 @@ public class MainActivity extends Activity {
         if (state == null) take(getIntent());
     }
 
+    /** Android 15 draws apps behind the system bars, so make room for them. */
+    @SuppressWarnings("deprecation")
+    private void fitSystemBars() {
+        findViewById(R.id.root).setOnApplyWindowInsetsListener((root, insets) -> {
+            View spacer = findViewById(R.id.statusSpacer);
+            ViewGroup.LayoutParams size = spacer.getLayoutParams();
+            size.height = insets.getSystemWindowInsetTop();
+            spacer.setLayoutParams(size);
+            root.setPadding(insets.getSystemWindowInsetLeft(), 0,
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets.consumeSystemWindowInsets();
+        });
+    }
+
     private void applyFonts(View v) {
         if (v instanceof TextView) {
-            ((TextView) v).setTypeface("title".equals(v.getTag()) ? titleFont : bodyFont);
+            Object tag = v.getTag();
+            ((TextView) v).setTypeface("title".equals(tag) ? titleFont : "medium".equals(tag) ? mediumFont : bodyFont);
         } else if (v instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) v;
             for (int i = 0; i < group.getChildCount(); i++) applyFonts(group.getChildAt(i));
@@ -91,10 +113,10 @@ public class MainActivity extends Activity {
         else startService(i);
     }
 
-    private void pick() {
+    private void pick(String type) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("*/*");
+        i.setType(type);
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(i, PICK);
     }
@@ -163,15 +185,21 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         TransferServer s = ServerService.server;
-        set(R.id.toggle, s == null ? "Start Sharing" : "Stop Sharing");
-        set(R.id.status, s == null ? "Sharing is off" : "\u25CF  Sharing is on");
-
         List<String> ips = s == null ? new ArrayList<String>() : addresses();
+
+        set(R.id.status, s == null ? "\u25CB  Not sharing" : "\u25CF  Sharing now");
+        TextView toggle = (TextView) findViewById(R.id.toggle);
+        toggle.setText(s == null ? "Start Sharing" : "Stop Sharing");
+        toggle.setBackgroundResource(s == null ? R.drawable.bg_button_primary : R.drawable.bg_button_stop);
+        toggle.setTextColor(color(s == null ? R.color.card : R.color.coral));
+
         findViewById(R.id.connect).setVisibility(ips.isEmpty() ? View.GONE : View.VISIBLE);
-        findViewById(R.id.hint).setVisibility(ips.isEmpty() ? View.VISIBLE : View.GONE);
+        findViewById(R.id.idle).setVisibility(ips.isEmpty() ? View.VISIBLE : View.GONE);
         if (s == null) {
-            set(R.id.hint, "Start sharing to reveal your QR code.");
+            set(R.id.headline, "Ready when you are");
+            set(R.id.hint, "Start sharing to get your QR code.");
         } else if (ips.isEmpty()) {
+            set(R.id.headline, "No network yet");
             set(R.id.hint, "Turn on Wi-Fi or your hotspot, then return to the app.");
         } else {
             String base = "http://" + ips.get(0) + ":" + s.port();
@@ -185,7 +213,7 @@ public class MainActivity extends Activity {
             set(R.id.alternates, other.toString().trim());
         }
 
-        set(R.id.sharedTitle, "Shared Files  (" + AndroidStore.SHARED.size() + ")");
+        set(R.id.sharedTitle, "Sharing  \u00B7  " + AndroidStore.SHARED.size());
         findViewById(R.id.clear).setVisibility(AndroidStore.SHARED.isEmpty() ? View.INVISIBLE : View.VISIBLE);
         LinearLayout shared = (LinearLayout) findViewById(R.id.sharedList);
         shared.removeAllViews();
@@ -193,10 +221,10 @@ public class MainActivity extends Activity {
             if (shared.getChildCount() >= MAX_ROWS) break;
             addRow(shared, i.name, i.size < 0 ? "Ready to download" : Formatter.formatFileSize(this, i.size));
         }
-        if (shared.getChildCount() == 0) addEmpty(shared, "No files selected yet.");
+        if (shared.getChildCount() == 0) addEmpty(shared, "Pick something above to share it.");
         else addMore(shared, AndroidStore.SHARED.size() - MAX_ROWS);
 
-        set(R.id.receivedTitle, "Received  (" + AndroidStore.RECEIVED.size() + ")");
+        set(R.id.receivedTitle, "Received  \u00B7  " + AndroidStore.RECEIVED.size());
         LinearLayout received = (LinearLayout) findViewById(R.id.receivedList);
         received.removeAllViews();
         for (int i = AndroidStore.RECEIVED.size() - 1; i >= 0 && received.getChildCount() < MAX_ROWS; i--) {
@@ -206,12 +234,33 @@ public class MainActivity extends Activity {
         else addMore(received, AndroidStore.RECEIVED.size() - MAX_ROWS);
     }
 
+    private int color(int id) {
+        return getResources().getColor(id, getTheme());
+    }
+
     private void addRow(LinearLayout list, String name, String meta) {
         View row = getLayoutInflater().inflate(R.layout.row_file, list, false);
         applyFonts(row);
         int dot = name.lastIndexOf('.');
-        String ext = dot < 0 ? "" : name.substring(dot + 1).toUpperCase(Locale.US);
-        ((TextView) row.findViewById(R.id.badge)).setText(ext.isEmpty() || ext.length() > 4 ? "FILE" : ext);
+        String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.US);
+        String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        if (type == null) type = "";
+
+        int icon = R.drawable.ic_file, tint = R.color.file, back = R.color.file_bg;
+        if (type.startsWith("image/")) {
+            icon = R.drawable.ic_photo; tint = R.color.photo; back = R.color.photo_bg;
+        } else if (type.startsWith("video/")) {
+            icon = R.drawable.ic_video; tint = R.color.video; back = R.color.video_bg;
+        } else if (type.startsWith("audio/")) {
+            icon = R.drawable.ic_music; tint = R.color.music; back = R.color.music_bg;
+        } else if (ext.equals("apk")) {
+            icon = R.drawable.ic_apk; tint = R.color.apk; back = R.color.apk_bg;
+        }
+        ImageView badge = (ImageView) row.findViewById(R.id.badge);
+        badge.setImageResource(icon);
+        badge.setColorFilter(color(tint));
+        badge.setBackgroundTintList(ColorStateList.valueOf(color(back)));
+
         ((TextView) row.findViewById(R.id.name)).setText(name);
         ((TextView) row.findViewById(R.id.meta)).setText(meta);
         list.addView(row);
@@ -221,9 +270,9 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(message);
         t.setTypeface(bodyFont);
-        t.setTextSize(15);
-        t.setTextColor(getResources().getColor(R.color.muted, getTheme()));
-        t.setPadding(0, 24, 0, 0);
+        t.setTextSize(13);
+        t.setTextColor(color(R.color.muted));
+        t.setPadding(0, 18, 0, 0);
         list.addView(t);
     }
 
@@ -256,7 +305,7 @@ public class MainActivity extends Activity {
             BitMatrix m = new QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, size, size);
             int[] px = new int[size * size];
             for (int y = 0; y < size; y++) {
-                for (int x = 0; x < size; x++) px[y * size + x] = m.get(x, y) ? 0xFF10123A : 0xFFF7F1DF;
+                for (int x = 0; x < size; x++) px[y * size + x] = m.get(x, y) ? 0xFF12313A : 0xFFFFFFFF;
             }
             return Bitmap.createBitmap(px, size, size, Bitmap.Config.RGB_565);
         } catch (WriterException e) {
