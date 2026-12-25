@@ -11,6 +11,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.text.format.Formatter;
 import android.view.View;
 import android.view.ViewGroup;
@@ -36,6 +37,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int PICK = 1;
+    private static final int PICK_FOLDER = 2;
     private static final int MAX_ROWS = 50;
 
     private Typeface titleFont, mediumFont, bodyFont;
@@ -60,6 +62,12 @@ public class MainActivity extends Activity {
         });
         findViewById(R.id.clear).setOnClickListener(v -> {
             AndroidStore.SHARED.clear();
+            refresh();
+        });
+
+        findViewById(R.id.changeFolder).setOnClickListener(v -> pickFolder());
+        findViewById(R.id.defaultFolder).setOnClickListener(v -> {
+            AndroidStore.setFolder(this, null);
             refresh();
         });
 
@@ -121,10 +129,29 @@ public class MainActivity extends Activity {
         startActivityForResult(i, PICK);
     }
 
+    /** Lets the user choose where incoming files are saved. */
+    private void pickFolder() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        if (Build.VERSION.SDK_INT >= 26) {
+            i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents", "primary:Documents"));
+        }
+        startActivityForResult(i, PICK_FOLDER);
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != PICK || result != RESULT_OK || data == null) return;
+        if (result != RESULT_OK || data == null) return;
+        if (request == PICK_FOLDER && data.getData() != null) {
+            try {
+                AndroidStore.setFolder(this, data.getData());
+            } catch (SecurityException e) {
+                Toast.makeText(this, "That folder can't be used. Pick another one.", Toast.LENGTH_LONG).show();
+            }
+            refresh();
+        }
+        if (request != PICK) return;
         ClipData clip = data.getClipData();
         if (clip != null) {
             for (int i = 0; i < clip.getItemCount(); i++) AndroidStore.add(this, clip.getItemAt(i).getUri());
@@ -225,11 +252,15 @@ public class MainActivity extends Activity {
         if (shared.getChildCount() == 0) addEmpty(shared, "Pick something above to share it.");
         else addMore(shared, AndroidStore.SHARED.size() - MAX_ROWS);
 
+        set(R.id.folderName, AndroidStore.folderLabel(this));
+        findViewById(R.id.defaultFolder).setVisibility(AndroidStore.folder(this) == null ? View.GONE : View.VISIBLE);
+
         set(R.id.receivedTitle, "Received  \u00B7  " + AndroidStore.RECEIVED.size());
         LinearLayout received = (LinearLayout) findViewById(R.id.receivedList);
         received.removeAllViews();
         for (int i = AndroidStore.RECEIVED.size() - 1; i >= 0 && received.getChildCount() < MAX_ROWS; i--) {
-            addRow(received, AndroidStore.RECEIVED.get(i), "Saved in Download/FileShare");
+            AndroidStore.Received file = AndroidStore.RECEIVED.get(i);
+            addRow(received, file.name, file.note);
         }
         if (received.getChildCount() == 0) addEmpty(received, "Incoming files will appear here.");
         else addMore(received, AndroidStore.RECEIVED.size() - MAX_ROWS);

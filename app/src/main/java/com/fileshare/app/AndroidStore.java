@@ -3,14 +3,19 @@ package com.fileshare.app;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.database.Cursor;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
+import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -23,10 +28,16 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Reads shared files and saves incoming ones to Download/FileShare. */
+/** Reads shared files and saves incoming ones to the chosen folder, or Download/FileShare. */
 final class AndroidStore implements TransferServer.Store {
     static final List<TransferServer.Item> SHARED = new CopyOnWriteArrayList<>();
-    static final List<String> RECEIVED = new CopyOnWriteArrayList<>();
+    static final List<Received> RECEIVED = new CopyOnWriteArrayList<>();
+    static final String DEFAULT_FOLDER = "Download/FileShare";
+
+    static final class Received {
+        final String name, note;
+        Received(String name, String note) { this.name = name; this.note = note; }
+    }
     static volatile Runnable onChange;
 
     private final Context context;
@@ -47,6 +58,57 @@ final class AndroidStore implements TransferServer.Store {
         if (name == null) name = uri.getLastPathSegment();
         if (name == null) name = "file";
         SHARED.add(new TransferServer.Item(UUID.randomUUID().toString(), name, size, uri.toString()));
+    }
+
+    /** The folder the user picked, or null for the default. */
+    static Uri folder(Context context) {
+        String saved = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("folder", null);
+        return saved == null ? null : Uri.parse(saved);
+    }
+
+    static void setFolder(Context context, Uri tree) {
+        ContentResolver resolver = context.getContentResolver();
+        int access = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+        Uri old = folder(context);
+        if (tree != null) resolver.takePersistableUriPermission(tree, access);
+        if (old != null && !old.equals(tree)) {
+            try {
+                resolver.releasePersistableUriPermission(old, access);
+            } catch (SecurityException ignored) { }
+        }
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+                .putString("folder", tree == null ? null : tree.toString()).apply();
+    }
+
+    static String folderLabel(Context context) {
+        Uri tree = folder(context);
+        if (tree == null) return DEFAULT_FOLDER;
+        String id = DocumentsContract.getTreeDocumentId(tree);
+        int colon = id.indexOf(':');
+        if ("com.android.externalstorage.documents".equals(tree.getAuthority()) && colon >= 0) {
+            String volume = id.substring(0, colon), path = id.substring(colon + 1);
+            String root = volume.equals("primary") ? "Phone storage" : volume.equals("home") ? "Documents" : "SD card";
+            return path.isEmpty() ? root : root + "/" + path;
+        }
+        Uri folder = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+        return displayName(context, folder, "Chosen folder");
+    }
+
+    private static String displayName(Context context, Uri uri, String otherwise) {
+        try (Cursor c = context.getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (n >= 0 && c.getString(n) != null) return c.getString(n);
+            }
+        } catch (RuntimeException ignored) { }
+        return otherwise;
+    }
+
+    private void received(final String name, String note) {
+        RECEIVED.add(new Received(name, note));
+        changed();
+        new Handler(Looper.getMainLooper()).post(
+                () -> Toast.makeText(context, "Received: " + name, Toast.LENGTH_SHORT).show());
     }
 
     private static void changed() {
@@ -78,7 +140,39 @@ final class AndroidStore implements TransferServer.Store {
 
     @Override
     public TransferServer.Upload create(String name) throws IOException {
-        return Build.VERSION.SDK_INT >= 29 ? createModern(name) : createLegacy(name);
+        String note = "Saved in " + DEFAULT_FOLDER;
+        Uri tree = folder(context);
+        if (tree != null) {
+            try {
+                return createInFolder(tree, name);
+            } catch (IOException | RuntimeException e) {
+                // the folder was deleted or access was removed: keep the file anyway
+                note = "Chosen folder unavailable, saved in " + DEFAULT_FOLDER;
+            }
+        }
+        return Build.VERSION.SDK_INT >= 29 ? createModern(name, note) : createLegacy(name, note);
+    }
+
+    private TransferServer.Upload createInFolder(Uri tree, final String name) throws IOException {
+        final ContentResolver resolver = context.getContentResolver();
+        Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        final Uri file = DocumentsContract.createDocument(resolver, parent, mime(name), name);
+        if (file == null) throw new IOException("cannot create");
+        final OutputStream out = resolver.openOutputStream(file);
+        if (out == null) {
+            DocumentsContract.deleteDocument(resolver, file);
+            throw new IOException("cannot write");
+        }
+        final String note = "Saved in " + folderLabel(context);
+        return new TransferServer.Upload() {
+            public OutputStream stream() { return out; }
+            public void commit() { received(displayName(context, file, name), note); }
+            public void abort() {
+                try {
+                    DocumentsContract.deleteDocument(resolver, file);
+                } catch (IOException | RuntimeException ignored) { }
+            }
+        };
     }
 
     private static String mime(String name) {
@@ -88,7 +182,7 @@ final class AndroidStore implements TransferServer.Store {
         return type == null ? "application/octet-stream" : type;
     }
 
-    private TransferServer.Upload createModern(final String name) throws IOException {
+    private TransferServer.Upload createModern(final String name, final String note) throws IOException {
         final ContentResolver resolver = context.getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -108,15 +202,14 @@ final class AndroidStore implements TransferServer.Store {
                 ContentValues done = new ContentValues();
                 done.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 resolver.update(uri, done, null, null);
-                RECEIVED.add(name);
-                changed();
+                received(name, note);
             }
             public void abort() { resolver.delete(uri, null, null); }
         };
     }
 
     @SuppressWarnings("deprecation")
-    private synchronized TransferServer.Upload createLegacy(String name) throws IOException {
+    private synchronized TransferServer.Upload createLegacy(String name, final String note) throws IOException {
         File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "FileShare");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create folder");
         int dot = name.lastIndexOf('.');
@@ -136,8 +229,7 @@ final class AndroidStore implements TransferServer.Store {
             public void commit() throws IOException {
                 if (!finalPart.renameTo(finalTarget)) throw new IOException("cannot save");
                 MediaScannerConnection.scanFile(context, new String[]{finalTarget.getPath()}, null, null);
-                RECEIVED.add(finalTarget.getName());
-                changed();
+                received(finalTarget.getName(), note);
             }
             public void abort() { finalPart.delete(); }
         };
