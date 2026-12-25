@@ -59,14 +59,16 @@
                     <LinearLayout android:id="@+id/incomingButtons" android:layout_width="match_parent"
                         android:layout_height="wrap_content" android:layout_marginTop="16dp">
                         <Button android:id="@+id/declineOffers" android:layout_width="0dp" android:layout_height="50dp"
-                            android:layout_marginEnd="10dp" android:layout_weight="2"
+                            android:layout_marginEnd="10dp" android:layout_weight="1"
                             android:background="@drawable/bg_button_stop" android:stateListAnimator="@null"
                             android:tag="medium" android:text="Decline all" android:textAllCaps="false"
-                            android:textColor="@color/coral" android:textSize="14sp" />
+                            android:paddingHorizontal="4dp" android:singleLine="true" android:textColor="@color/coral"
+                            android:textSize="13sp" />
                         <Button android:id="@+id/acceptOffers" android:layout_width="0dp" android:layout_height="50dp"
-                            android:layout_weight="3" android:background="@drawable/bg_button_primary"
+                            android:layout_weight="2" android:background="@drawable/bg_button_primary"
                             android:stateListAnimator="@null" android:tag="medium" android:textAllCaps="false"
-                            android:textColor="@color/card" android:textSize="15sp" />
+                            android:paddingHorizontal="4dp" android:singleLine="true" android:textColor="@color/card"
+                            android:textSize="14sp" />
                     </LinearLayout>
                 </LinearLayout>
 

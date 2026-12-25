@@ -266,13 +266,24 @@ public class MainActivity extends Activity {
         TransferServer s = ServerService.server;
         List<TransferServer.Offer> open = new ArrayList<>();
         List<String> ids = new ArrayList<>();
+        boolean unfinished = false, receiving = false;
         if (s != null) {
             for (TransferServer.Offer o : s.offers()) {
-                if (o.state == TransferServer.Offer.State.DONE
-                        || o.state == TransferServer.Offer.State.DECLINED) continue;
+                if (o.state == TransferServer.Offer.State.DECLINED) continue;
+                if (o.state == TransferServer.Offer.State.DONE) {
+                    // a saved file keeps its row, so the next button does not jump under a finger
+                    if (!offerRows.containsKey(o.id)) continue;
+                } else {
+                    unfinished = true;
+                }
+                if (o.state == TransferServer.Offer.State.UPLOADING) receiving = true;
                 open.add(o);
                 ids.add(o.id);
             }
+        }
+        if (!unfinished) {
+            open.clear();
+            ids.clear();
         }
         findViewById(R.id.incoming).setVisibility(open.isEmpty() ? View.GONE : View.VISIBLE);
 
@@ -292,6 +303,12 @@ public class MainActivity extends Activity {
                     if (!unchecked.remove(o.id)) unchecked.add(o.id);
                     refreshIncoming();
                 });
+                View get = row.findViewById(R.id.get);
+                get.setContentDescription("Download " + o.name);
+                get.setOnClickListener(v -> {
+                    TransferServer server = ServerService.server;
+                    if (server != null) server.accept(Collections.singletonList(o.id));
+                });
                 offerRows.put(o.id, row);
                 list.addView(row);
             }
@@ -306,6 +323,8 @@ public class MainActivity extends Activity {
             CheckBox check = (CheckBox) row.findViewById(R.id.check);
             check.setVisibility(canChoose ? View.VISIBLE : View.INVISIBLE);
             check.setChecked(canChoose && !unchecked.contains(o.id));
+            row.findViewById(R.id.get).setVisibility(canChoose ? View.VISIBLE : View.GONE);
+            set(row, R.id.get, o.state == TransferServer.Offer.State.FAILED ? "Retry" : "Download");
             if (canChoose) {
                 waiting++;
                 if (check.isChecked()) ticked++;
@@ -316,14 +335,19 @@ public class MainActivity extends Activity {
             if (o.state == TransferServer.Offer.State.UPLOADING) {
                 meta = "Receiving\u2026 " + (o.size > 0 ? o.received * 100 / o.size : 0) + "% of " + size;
             } else if (o.state == TransferServer.Offer.State.ACCEPTED) {
-                meta = o.senderActive() ? "Starting\u2026" : "Waiting for the sender's page";
+                meta = !o.senderActive() ? "Waiting for the sender's page"
+                        : receiving ? "Queued" : "Starting\u2026";
                 if (!o.senderActive()) stalled++;
             } else if (o.state == TransferServer.Offer.State.FAILED) {
-                meta = "Failed  \u00B7  " + size + "  \u00B7  tap Download to retry";
+                meta = "Failed  \u00B7  " + size;
+            } else if (o.state == TransferServer.Offer.State.DONE) {
+                meta = "\u2713 Saved  \u00B7  " + size;
             } else {
                 meta = o.senderActive() ? size : size + "  \u00B7  sender's page looks closed";
             }
             set(row, R.id.meta, meta);
+            ((TextView) row.findViewById(R.id.meta)).setTextColor(color(
+                    o.state == TransferServer.Offer.State.DONE ? R.color.teal_text : R.color.muted));
         }
 
         View card = findViewById(R.id.incoming);
@@ -332,7 +356,7 @@ public class MainActivity extends Activity {
         findViewById(R.id.selectAll).setVisibility(waiting > 0 ? View.VISIBLE : View.GONE);
         set(card, R.id.selectAll, ticked == waiting ? "Select none" : "Select all");
         findViewById(R.id.incomingButtons).setVisibility(waiting + stalled > 0 ? View.VISIBLE : View.GONE);
-        set(card, R.id.acceptOffers, ticked > 0 ? "Download (" + ticked + ")" : "Download");
+        set(card, R.id.acceptOffers, ticked > 0 ? "Download selected (" + ticked + ")" : "Download selected");
         View accept = findViewById(R.id.acceptOffers);
         accept.setEnabled(ticked > 0);
         accept.setAlpha(ticked > 0 ? 1f : 0.45f);
