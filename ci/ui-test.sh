@@ -49,10 +49,70 @@ cmp up.bin back.bin && log "PASS upload to phone" || log "FAIL upload to phone"
 
 head -c 3000000 /dev/urandom > song.mp3
 curl -s -m 60 -b jar -T song.mp3 "$URL/upload?name=morning-song.mp3"; echo
-adb shell input swipe 500 1900 500 300 400
-shot 3-lists
-adb shell input swipe 500 300 500 2000 200
+DL=/sdcard/Download/FileShare
+CHOSEN=/sdcard/Documents/MyShare
+top() { for i in 1 2 3 4; do adb shell input swipe 500 600 500 2100 150; done; sleep 2; }
+# scroll down until the view with this id is on screen, then leave its centre in X and Y
+reveal() { top; for i in 1 2 3 4 5 6 7; do read -r X Y <<< "$(node $1 center)"; if [ -n "$X" ] && [ "$Y" -lt 2150 ]; then return 0; fi; adb shell input swipe 500 1700 500 1100 600; sleep 2; done; return 1; }
+tap_id() { reveal $1 && adb shell input tap $X $Y; sleep 3; }
+label() { reveal folderName >/dev/null; node folderName text; }
+tap_text() { dump; read -r X Y <<< "$(python3 - "$1" <<'PY'
+import sys, re, xml.etree.ElementTree as ET
+for n in ET.parse('ui.xml').iter('node'):
+    if re.fullmatch(sys.argv[1], n.get('text') or n.get('content-desc') or '', re.I):
+        a, b, c, d = map(int, re.findall(r'\d+', n.get('bounds')))
+        print((a + c) // 2, (b + d) // 2)
+        break
+PY
+)"; [ -n "$X" ] && adb shell input tap $X $Y; sleep 3; }
+same() { adb pull "$1" got.bin >/dev/null 2>&1 && cmp -s "$2" got.bin; rc=$?; rm -f got.bin; return $rc; }
+
+# 1. a real browser picks files and sends them to the app
+head -c 3000000 /dev/urandom > browser-photo.jpg
+head -c 25000000 /dev/urandom > browser-video.mp4
+node ci/browser.js "$URL/?pin=$PIN" shots/browser.png browser-photo.jpg browser-video.mp4 | tee -a shots/result.txt
+same $DL/browser-photo.jpg browser-photo.jpg && same $DL/browser-video.mp4 browser-video.mp4 && log "PASS browser files arrived on the phone" || log "FAIL browser files on phone"
+sleep 3
+reveal folderName; shot 3-lists
+
+# 2. choose another folder with the system picker
+adb shell mkdir -p $CHOSEN
+tap_id changeFolder
+shot 6-folder-picker
+tap_text 'MyShare'
+tap_text '(use this folder|select)'
+tap_text 'allow'
+LABEL=$(label)
+echo "$LABEL" | grep -q MyShare && log "PASS folder chosen: $LABEL" || log "FAIL folder choice, shows: $LABEL"
+shot 7-folder-chosen
+head -c 4000000 /dev/urandom > chosen.bin
+curl -s -m 60 -b jar -T chosen.bin "$URL/upload?name=chosen.bin"; echo
+same $CHOSEN/chosen.bin chosen.bin && log "PASS saved in chosen folder" || log "FAIL chosen folder upload"
+adb shell ls $DL/chosen.bin >/dev/null 2>&1 && log "FAIL also saved in default folder" || true
+
+# 3. the choice survives closing the app
+adb shell am force-stop $PKG
 sleep 2
+adb shell am start -W -n $PKG/.MainActivity
+sleep 4
+tap_id toggle
+sleep 3
+top
+PIN=$(node pin text)
+curl -s -m 20 -c jar -o /dev/null "$URL/?pin=$PIN"
+curl -s -m 60 -b jar -T chosen.bin "$URL/upload?name=after-restart.bin"; echo
+same $CHOSEN/after-restart.bin chosen.bin && log "PASS folder remembered after restart" || log "FAIL after restart"
+
+# 4. folder deleted: the file is not lost
+adb shell rm -rf $CHOSEN
+curl -s -m 60 -b jar -T chosen.bin "$URL/upload?name=folder-gone.bin"; echo
+same $DL/folder-gone.bin chosen.bin && log "PASS falls back when folder is gone" || log "FAIL fallback"
+
+# 5. back to the default folder
+tap_id defaultFolder
+LABEL=$(label)
+[ "$LABEL" = "Download/FileShare" ] && log "PASS default restored" || log "FAIL default, shows: $LABEL"
+top
 read -r X Y <<< "$(node toggle center)"
 if [ -z "$X" ]; then adb shell input swipe 500 1800 500 900 300; sleep 2; read -r X Y <<< "$(node toggle center)"; fi
 adb shell input tap $X $Y
