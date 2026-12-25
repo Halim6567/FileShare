@@ -53,7 +53,7 @@
                             android:contentDescription="QR code to connect" android:padding="6dp" />
 
                         <TextView style="@style/Note" android:layout_marginTop="10dp"
-                            android:text="Other device: scan to get files or send them to you" />
+                            android:text="Scan to receive or send files" />
 
                         <TextView android:id="@+id/url" style="@style/Note" android:tag="medium"
                             android:textColor="@color/teal_text" android:textIsSelectable="true"
