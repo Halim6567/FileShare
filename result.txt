@@ -1,0 +1,42 @@
+media id=22 pin=178776
+INFO media library date: Row: 0 date_modified=1552555613, _display_name=royal-wedding-photo.png; header: Last-Modified: Thu, 14 Mar 2019 09:26:53 GMT
+INFO android 9: source date 1552555613, downloaded copy 1552555613
+PASS download from phone
+PASS notification while app is in background
+PASS nothing saved before the phone says yes
+PASS notification opens the app
+PASS three files listed
+PASS every file has its own Download button
+PASS single button downloads that file
+PASS the other files were not downloaded
+PASS two still waiting
+PASS unticked one file
+PASS ticked file downloaded
+PASS unticked file not downloaded
+PASS original date kept: photo from the browser, default folder
+PASS original date kept: video from the browser, default folder
+PASS tapping the button opens the file picker (selectMultiple)
+PASS before the phone answers: Waiting for the phone to accept 3 files.
+PASS page says: 2 files sent to the phone. 1 declined.
+rows: unwanted-old-project-backup-files.zip | 1.9 MB | Declined // browser-video.mp4 | 23.8 MB | ✓ Sent // browser-photo.jpg | 2.9 MB | ✓ Sent
+PASS declined file not saved
+PASS list cleared
+PASS upload before approval refused
+PASS folder chosen: Documents/MyShare
+sent chosen.bin: HTTP 200
+PASS saved in chosen folder
+PASS original date kept: chosen folder
+sent holiday.jpg: HTTP 200
+PASS photo saved in chosen folder
+PASS original date kept: photo in chosen folder
+sent after-restart.bin: HTTP 200
+PASS folder remembered after restart
+sent folder-gone.bin: HTTP 200
+PASS falls back when folder is gone
+PASS default restored
+PASS stop sharing
+PASS file picker opens
+PASS no crash
+PASS update installs over the old app
+PASS new version in place
+PASS a different key is refused, as expected
