@@ -42,13 +42,6 @@ ID=$(curl -s -m 20 -b jar $URL/api/list | python3 -c 'import sys,json;print(json
 curl -s -m 60 -b jar -o down.png $URL/f/$ID
 cmp photo.png down.png && log "PASS download from phone" || log "FAIL download from phone"
 
-head -c 20000000 /dev/urandom > up.bin
-curl -s -m 120 -b jar -T up.bin "$URL/upload?name=coronation-video.mp4"; echo
-adb pull /sdcard/Download/FileShare/coronation-video.mp4 back.bin
-cmp up.bin back.bin && log "PASS upload to phone" || log "FAIL upload to phone"
-
-head -c 3000000 /dev/urandom > song.mp3
-curl -s -m 60 -b jar -T song.mp3 "$URL/upload?name=morning-song.mp3"; echo
 DL=/sdcard/Download/FileShare
 CHOSEN=/sdcard/Documents/MyShare
 top() { for i in 1 2 3 4; do adb shell input swipe 500 600 500 2100 150; done; sleep 2; }
@@ -67,13 +60,54 @@ PY
 )"; [ -n "$X" ] && adb shell input tap $X $Y; sleep 3; }
 same() { adb pull "$1" got.bin >/dev/null 2>&1 && cmp -s "$2" got.bin; rc=$?; rm -f got.bin; return $rc; }
 
-# 1. a real browser picks files and sends them to the app
+# announce a file the way the web page does; prints its id
+offer() { curl -s -m 20 -b jar --data-binary "$(printf '%s\t%s' "$(stat -c%s "$1")" "$2")" $URL/offer | python3 -c 'import sys,json;print(json.load(sys.stdin)[0])'; }
+put() { curl -s -m 120 -b jar -o /dev/null -w '%{http_code}' -T "$1" "$URL/upload?id=$2"; }
+# offer, press Download on the phone, then send
+send() { local id=$(offer "$1" "$2"); sleep 2; tap_id acceptOffers; log "sent $2: HTTP $(put "$1" $id)"; }
+saved() { adb shell ls $DL 2>/dev/null | tr -d '\r'; }
+
+# 1. a real browser picks three files; the app is in the background
 head -c 3000000 /dev/urandom > browser-photo.jpg
 head -c 25000000 /dev/urandom > browser-video.mp4
-command node ci/browser.js "$URL/?pin=$PIN" shots/browser.png browser-photo.jpg browser-video.mp4 | tee -a shots/result.txt
-same $DL/browser-photo.jpg browser-photo.jpg && same $DL/browser-video.mp4 browser-video.mp4 && log "PASS browser files arrived on the phone" || log "FAIL browser files on phone"
-sleep 3
+head -c 2000000 /dev/urandom > unwanted.zip
+adb shell input keyevent HOME
+sleep 2
+WANT='^2 files sent to the phone\. 1 declined\.$' EARLY=shots/browser-waiting.png \
+  command node ci/browser.js "$URL/?pin=$PIN" shots/browser.png browser-photo.jpg browser-video.mp4 unwanted.zip > browser.log 2>&1 &
+BROWSER=$!
+for i in $(seq 1 20); do sleep 2; adb shell dumpsys notification --noredact | grep -q 'Files waiting for you' && break; done
+adb shell dumpsys notification --noredact | grep -q 'Files waiting for you' && log "PASS notification while app is in background" || log "FAIL no notification"
+[ -z "$(saved)" ] && log "PASS nothing saved before the phone says yes" || log "FAIL saved without asking: $(saved)"
+adb shell cmd statusbar expand-notifications
+shot 9-notification
+tap_text 'Files waiting for you'
+adb shell dumpsys activity activities | grep -m1 -E 'ResumedActivity' | grep -q $PKG && log "PASS notification opens the app" || { log "FAIL notification tap"; adb shell cmd statusbar collapse; adb shell am start -W -n $PKG/.MainActivity; }
+shot 10-choose
+[ "$(node acceptOffers text)" = "Download (3)" ] && log "PASS three files listed" || log "FAIL list, button: $(node acceptOffers text)"
+tap_text 'unwanted.zip'
+[ "$(node acceptOffers text)" = "Download (2)" ] && log "PASS unticked one file" || log "FAIL untick, button: $(node acceptOffers text)"
+shot 11-unticked
+tap_id acceptOffers
+sleep 8
+same $DL/browser-photo.jpg browser-photo.jpg && same $DL/browser-video.mp4 browser-video.mp4 && log "PASS chosen browser files arrived" || log "FAIL browser files on phone"
+saved | grep -q unwanted && log "FAIL unticked file was downloaded" || log "PASS unticked file not downloaded"
+top
+shot 12-after-download
+tap_id declineOffers
+wait $BROWSER
+tee -a shots/result.txt < browser.log
+saved | grep -q unwanted && log "FAIL declined file was saved" || log "PASS declined file not saved"
+top
+[ -z "$(node acceptOffers center)" ] && log "PASS list cleared" || log "FAIL list still shown"
 reveal folderName; shot 3-lists
+
+# sending without the phone's approval is refused
+head -c 100000 /dev/urandom > early.bin
+EID=$(offer early.bin early.bin)
+CODE=$(put early.bin $EID)
+[ "$CODE" = 403 ] && ! saved | grep -q early && log "PASS upload before approval refused" || log "FAIL early upload: HTTP $CODE"
+tap_id declineOffers
 
 # 2. choose another folder with the system picker
 adb shell mkdir -p $CHOSEN
@@ -86,7 +120,7 @@ LABEL=$(label)
 echo "$LABEL" | grep -q MyShare && log "PASS folder chosen: $LABEL" || log "FAIL folder choice, shows: $LABEL"
 shot 7-folder-chosen
 head -c 4000000 /dev/urandom > chosen.bin
-curl -s -m 60 -b jar -T chosen.bin "$URL/upload?name=chosen.bin"; echo
+send chosen.bin chosen.bin
 same $CHOSEN/chosen.bin chosen.bin && log "PASS saved in chosen folder" || log "FAIL chosen folder upload"
 adb shell ls $DL/chosen.bin >/dev/null 2>&1 && log "FAIL also saved in default folder" || true
 
@@ -100,12 +134,12 @@ sleep 3
 top
 PIN=$(node pin text)
 curl -s -m 20 -c jar -o /dev/null "$URL/?pin=$PIN"
-curl -s -m 60 -b jar -T chosen.bin "$URL/upload?name=after-restart.bin"; echo
+send chosen.bin after-restart.bin
 same $CHOSEN/after-restart.bin chosen.bin && log "PASS folder remembered after restart" || log "FAIL after restart"
 
 # 4. folder deleted: the file is not lost
 adb shell rm -rf $CHOSEN
-curl -s -m 60 -b jar -T chosen.bin "$URL/upload?name=folder-gone.bin"; echo
+send chosen.bin folder-gone.bin
 same $DL/folder-gone.bin chosen.bin && log "PASS falls back when folder is gone" || log "FAIL fallback"
 
 # 5. back to the default folder
