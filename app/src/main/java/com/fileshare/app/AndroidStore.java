@@ -203,6 +203,14 @@ final class AndroidStore implements TransferServer.Store {
         String note = "Saved in " + DEFAULT_FOLDER;
         Uri tree = folder(context);
         if (tree != null) {
+            // Android 11+ only lets a file keep its date if it was saved through the media library
+            String library = libraryPath(tree);
+            if (library != null && modified > 0) {
+                try {
+                    requireFolder(tree);
+                    return createModern(library, name, "Saved in " + folderLabel(context), modified);
+                } catch (IOException | RuntimeException ignored) { }
+            }
             try {
                 return createInFolder(tree, name, modified);
             } catch (IOException | RuntimeException e) {
@@ -211,7 +219,30 @@ final class AndroidStore implements TransferServer.Store {
             }
         }
         return Build.VERSION.SDK_INT >= 29
-                ? createModern(name, note, modified) : createLegacy(name, note, modified);
+                ? createModern(Environment.DIRECTORY_DOWNLOADS + "/FileShare", name, note, modified)
+                : createLegacy(name, note, modified);
+    }
+
+    /** "Documents/MyShare" for a chosen folder the media library can also save into, else null. */
+    private static String libraryPath(Uri tree) {
+        if (Build.VERSION.SDK_INT < 29
+                || !"com.android.externalstorage.documents".equals(tree.getAuthority())) return null;
+        String id = DocumentsContract.getTreeDocumentId(tree);
+        String path;
+        if (id.startsWith("primary:")) path = id.substring(8);
+        else if (id.startsWith("home:")) path = Environment.DIRECTORY_DOCUMENTS + "/" + id.substring(5);
+        else return null;
+        String top = path.split("/", 2)[0];
+        return top.equals(Environment.DIRECTORY_DOWNLOADS) || top.equals(Environment.DIRECTORY_DOCUMENTS)
+                ? path : null;
+    }
+
+    private void requireFolder(Uri tree) throws IOException {
+        Uri folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+        try (Cursor c = context.getContentResolver().query(
+                folder, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID}, null, null, null)) {
+            if (c == null || !c.moveToFirst()) throw new IOException("folder is gone");
+        }
     }
 
     private TransferServer.Upload createInFolder(Uri tree, final String name, final long modified)
@@ -277,15 +308,17 @@ final class AndroidStore implements TransferServer.Store {
         return type == null ? "application/octet-stream" : type;
     }
 
-    private TransferServer.Upload createModern(final String name, final String note, final long modified)
-            throws IOException {
+    private TransferServer.Upload createModern(String folder, final String name, final String note,
+            final long modified) throws IOException {
         final ContentResolver resolver = context.getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
         v.put(MediaStore.MediaColumns.MIME_TYPE, mime(name));
-        v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FileShare");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, folder);
         v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-        final Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        Uri collection = folder.startsWith(Environment.DIRECTORY_DOWNLOADS)
+                ? MediaStore.Downloads.EXTERNAL_CONTENT_URI : MediaStore.Files.getContentUri("external_primary");
+        final Uri uri = resolver.insert(collection, v);
         if (uri == null) throw new IOException("cannot create");
         final OutputStream out = resolver.openOutputStream(uri);
         if (out == null) {
@@ -302,7 +335,7 @@ final class AndroidStore implements TransferServer.Store {
                 boolean kept = keepDate(uri, path, modified);
                 // let the gallery and file managers see the new date
                 if (kept && path != null) scan(path);
-                received(name, dated(note, kept));
+                received(displayName(context, uri, name), dated(note, kept));
             }
             public void abort() { resolver.delete(uri, null, null); }
         };
