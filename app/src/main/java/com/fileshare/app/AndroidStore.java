@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -51,18 +52,23 @@ final class AndroidStore implements TransferServer.Store {
 
     static void add(Context context, Uri uri) {
         String name = null;
-        long size = -1;
+        long size = -1, modified = 0;
         try (Cursor c = context.getContentResolver().query(uri, null, null, null, null)) {
             if (c != null && c.moveToFirst()) {
                 int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
                 int s = c.getColumnIndex(OpenableColumns.SIZE);
                 if (n >= 0) name = c.getString(n);
                 if (s >= 0 && !c.isNull(s)) size = c.getLong(s);
+                // documents report milliseconds, the media library reports seconds
+                int d = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                int m = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED);
+                if (d >= 0 && !c.isNull(d)) modified = c.getLong(d);
+                else if (m >= 0 && !c.isNull(m)) modified = c.getLong(m) * 1000;
             }
         } catch (RuntimeException ignored) { }
         if (name == null) name = uri.getLastPathSegment();
         if (name == null) name = "file";
-        SHARED.add(new TransferServer.Item(UUID.randomUUID().toString(), name, size, uri.toString()));
+        SHARED.add(new TransferServer.Item(UUID.randomUUID().toString(), name, size, uri.toString(), modified));
     }
 
     /** The folder the user picked, or null for the default. */
@@ -193,21 +199,23 @@ final class AndroidStore implements TransferServer.Store {
     }
 
     @Override
-    public TransferServer.Upload create(String name) throws IOException {
+    public TransferServer.Upload create(String name, long modified) throws IOException {
         String note = "Saved in " + DEFAULT_FOLDER;
         Uri tree = folder(context);
         if (tree != null) {
             try {
-                return createInFolder(tree, name);
+                return createInFolder(tree, name, modified);
             } catch (IOException | RuntimeException e) {
                 // the folder was deleted or access was removed: keep the file anyway
                 note = "Chosen folder unavailable, saved in " + DEFAULT_FOLDER;
             }
         }
-        return Build.VERSION.SDK_INT >= 29 ? createModern(name, note) : createLegacy(name, note);
+        return Build.VERSION.SDK_INT >= 29
+                ? createModern(name, note, modified) : createLegacy(name, note, modified);
     }
 
-    private TransferServer.Upload createInFolder(Uri tree, final String name) throws IOException {
+    private TransferServer.Upload createInFolder(Uri tree, final String name, final long modified)
+            throws IOException {
         final ContentResolver resolver = context.getContentResolver();
         Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
         final Uri file = DocumentsContract.createDocument(resolver, parent, mime(name), name);
@@ -220,13 +228,46 @@ final class AndroidStore implements TransferServer.Store {
         final String note = "Saved in " + folderLabel(context);
         return new TransferServer.Upload() {
             public OutputStream stream() { return out; }
-            public void commit() { received(displayName(context, file, name), note); }
+            public void commit() {
+                received(displayName(context, file, name), dated(note, keepDate(file, null, modified)));
+            }
             public void abort() {
                 try {
                     DocumentsContract.deleteDocument(resolver, file);
                 } catch (IOException | RuntimeException ignored) { }
             }
         };
+    }
+
+    /**
+     * Gives a saved file the date of the original. Android does not allow this in every version
+     * and folder, so the caller is told whether it worked.
+     */
+    private boolean keepDate(Uri file, File path, long modified) {
+        if (modified <= 0) return true;
+        if (path != null && path.setLastModified(modified)) return true;
+        try (ParcelFileDescriptor open = context.getContentResolver().openFileDescriptor(file, "rw")) {
+            return open != null && new File("/proc/self/fd/" + open.getFd()).setLastModified(modified);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static String dated(String note, boolean kept) {
+        return kept ? note : note + "  \u00B7  original date not kept";
+    }
+
+    @SuppressWarnings("deprecation")
+    private File pathOf(Uri media) {
+        try (Cursor c = context.getContentResolver().query(
+                media, new String[]{MediaStore.MediaColumns.DATA}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return new File(c.getString(0));
+        } catch (RuntimeException ignored) { }
+        return null;
+    }
+
+    private void scan(File file) {
+        MediaScannerConnection.scanFile(context, new String[]{file.getPath()}, null, null);
     }
 
     private static String mime(String name) {
@@ -236,7 +277,8 @@ final class AndroidStore implements TransferServer.Store {
         return type == null ? "application/octet-stream" : type;
     }
 
-    private TransferServer.Upload createModern(final String name, final String note) throws IOException {
+    private TransferServer.Upload createModern(final String name, final String note, final long modified)
+            throws IOException {
         final ContentResolver resolver = context.getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -256,14 +298,19 @@ final class AndroidStore implements TransferServer.Store {
                 ContentValues done = new ContentValues();
                 done.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 resolver.update(uri, done, null, null);
-                received(name, note);
+                File path = modified > 0 ? pathOf(uri) : null;
+                boolean kept = keepDate(uri, path, modified);
+                // let the gallery and file managers see the new date
+                if (kept && path != null) scan(path);
+                received(name, dated(note, kept));
             }
             public void abort() { resolver.delete(uri, null, null); }
         };
     }
 
     @SuppressWarnings("deprecation")
-    private synchronized TransferServer.Upload createLegacy(String name, final String note) throws IOException {
+    private synchronized TransferServer.Upload createLegacy(String name, final String note, final long modified)
+            throws IOException {
         File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "FileShare");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create folder");
         int dot = name.lastIndexOf('.');
@@ -282,8 +329,9 @@ final class AndroidStore implements TransferServer.Store {
             public OutputStream stream() { return out; }
             public void commit() throws IOException {
                 if (!finalPart.renameTo(finalTarget)) throw new IOException("cannot save");
-                MediaScannerConnection.scanFile(context, new String[]{finalTarget.getPath()}, null, null);
-                received(finalTarget.getName(), note);
+                boolean kept = keepDate(Uri.fromFile(finalTarget), finalTarget, modified);
+                scan(finalTarget);
+                received(finalTarget.getName(), dated(note, kept));
             }
             public void abort() { finalPart.delete(); }
         };

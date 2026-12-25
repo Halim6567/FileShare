@@ -71,7 +71,7 @@ final class Pages {
             + "let t='';if(m)t='Sending\\u2026';else if(w)t='Waiting for the phone to accept '+files(w)+'.';\n"
             + "else{if(d)t=files(d)+' sent to the phone. ';if(no)t+=no+' declined. ';if(f)t+=f+' failed.'}$('status').textContent=t.trim()}\n"
             + "async function offer(list){if(!list.length)return;$('pick').value='';\n"
-            + "try{const r=await fetch('/offer',{method:'POST',body:list.map(f=>f.size+'\\t'+encodeURIComponent(f.name)).join('\\n')});\n"
+            + "try{const r=await fetch('/offer',{method:'POST',body:list.map(f=>f.size+'\\t'+f.lastModified+'\\t'+encodeURIComponent(f.name)).join('\\n')});\n"
             + "if(r.status==403){location.reload();return}if(r.status==429){$('status').textContent='Too many files are waiting. Send fewer at once.';return}\n"
             + "if(!r.ok)throw 0;const ids=await r.json();\n"
             + "list.forEach((file,n)=>{const row=el('div','row',''),info=el('div','info',file.name),label=el('b','muted','');\n"

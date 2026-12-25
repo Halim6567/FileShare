@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+// The permanent key is a repository secret. Without it a build gets a throwaway debug key,
+// and such an APK can not be installed over another one.
+def keystore = System.getenv('SIGNING_KEYSTORE')
+
 android {
     namespace 'com.fileshare.app'
     compileSdk 35
@@ -10,8 +14,19 @@ android {
         applicationId 'com.fileshare.app'
         minSdk 24
         targetSdk 35
-        versionCode 6
-        versionName '6.0'
+        versionCode 7
+        versionName '7.0'
+    }
+
+    if (keystore) {
+        signingConfigs {
+            debug {
+                storeFile file(keystore)
+                storePassword 'fileshare'
+                keyAlias 'fileshare'
+                keyPassword 'fileshare'
+            }
+        }
     }
 
     compileOptions {

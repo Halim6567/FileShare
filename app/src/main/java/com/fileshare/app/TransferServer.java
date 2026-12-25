@@ -4,6 +4,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -13,8 +14,12 @@ public final class TransferServer {
     public static final class Item {
         public final String id, name, source;
         public final long size; // -1 = unknown
+        public final long modified; // ms since 1970, 0 = unknown
         public Item(String id, String name, long size, String source) {
-            this.id = id; this.name = name; this.size = size; this.source = source;
+            this(id, name, size, source, 0);
+        }
+        public Item(String id, String name, long size, String source, long modified) {
+            this.id = id; this.name = name; this.size = size; this.source = source; this.modified = modified;
         }
     }
 
@@ -26,7 +31,11 @@ public final class TransferServer {
         public volatile State state = State.PENDING;
         public volatile long received;
         volatile long seen = System.currentTimeMillis();
-        Offer(String id, String name, long size) { this.id = id; this.name = name; this.size = size; }
+        /** The sender's last-modified time in ms since 1970, 0 = unknown. */
+        public final long modified;
+        Offer(String id, String name, long size, long modified) {
+            this.id = id; this.name = name; this.size = size; this.modified = modified;
+        }
         /** False when the sender's page is closed or asleep. */
         public boolean senderActive() { return System.currentTimeMillis() - seen < 10000; }
     }
@@ -40,7 +49,8 @@ public final class TransferServer {
     public interface Store {
         List<Item> shared();
         InputStream open(Item item) throws IOException;
-        Upload create(String name) throws IOException;
+        /** modified is the original file's time in ms since 1970, or 0 if unknown. */
+        Upload create(String name, long modified) throws IOException;
         /** "title" or "body" web font, or null. */
         default byte[] font(String name) { return null; }
         /** New files are waiting for the user's decision. */
@@ -239,18 +249,20 @@ public final class TransferServer {
         return new String(body, StandardCharsets.UTF_8);
     }
 
-    /** One line per file: size, a tab, the URL-encoded name. Replies with the new ids. */
+    /** One line per file: size, last-modified, URL-encoded name, tab separated. Replies with the new ids. */
     private void offer(OutputStream out, String body) throws IOException {
         List<Offer> added = new ArrayList<>();
         for (String line : body.split("\n")) {
-            int tab = line.indexOf('\t');
             try {
-                long size = Long.parseLong(line.substring(0, Math.max(tab, 0)));
+                String[] part = line.split("\t", 3);
+                if (part.length != 3) throw new IllegalArgumentException();
+                long size = Long.parseLong(part[0]);
+                long modified = Math.max(0, Long.parseLong(part[1]));
                 if (size < 0) throw new IllegalArgumentException();
-                String name = safeName(URLDecoder.decode(line.substring(tab + 1), "UTF-8"));
+                String name = safeName(URLDecoder.decode(part[2], "UTF-8"));
                 byte[] raw = new byte[8];
                 random.nextBytes(raw);
-                added.add(new Offer(String.format(Locale.US, "%016x", new java.math.BigInteger(1, raw)), name, size));
+                added.add(new Offer(String.format(Locale.US, "%016x", new java.math.BigInteger(1, raw)), name, size, modified));
             } catch (IllegalArgumentException | UnsupportedEncodingException e) {
                 text(out, 400, "text/plain", "bad request", null);
                 return;
@@ -389,6 +401,7 @@ public final class TransferServer {
             String encoded = URLEncoder.encode(item.name, "UTF-8").replace("+", "%20");
             StringBuilder extra = new StringBuilder("Content-Type: application/octet-stream\r\n")
                     .append("Content-Disposition: attachment; filename*=UTF-8''").append(encoded).append("\r\n");
+            if (item.modified > 0) extra.append("Last-Modified: ").append(httpDate(item.modified)).append("\r\n");
             if (size >= 0) {
                 extra.append("Accept-Ranges: bytes\r\nContent-Length: ").append(end - start + 1).append("\r\n");
                 if (partial) extra.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(size).append("\r\n");
@@ -413,6 +426,12 @@ public final class TransferServer {
                 left -= n;
             }
         }
+    }
+
+    private static String httpDate(long time) {
+        SimpleDateFormat f = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US);
+        f.setTimeZone(TimeZone.getTimeZone("GMT"));
+        return f.format(new Date(time));
     }
 
     /** Cleans the name so nothing is written outside the folder. */
@@ -457,7 +476,7 @@ public final class TransferServer {
     private boolean save(InputStream in, Offer offer) {
         Upload up;
         try {
-            up = store.create(offer.name);
+            up = store.create(offer.name, offer.modified);
         } catch (IOException | RuntimeException e) {
             return false;
         }
