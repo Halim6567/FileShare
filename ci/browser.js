@@ -9,7 +9,7 @@ const chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--disa
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
   let page;
-  for (let i = 0; i < 50 && !page; i++) {
+  for (let i = 0; i < 300 && !page; i++) {
     await sleep(200);
     try { page = (await (await fetch('http://127.0.0.1:9333/json')).json()).find(t => t.type === 'page'); } catch {}
   }

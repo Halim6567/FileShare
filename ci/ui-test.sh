@@ -31,6 +31,7 @@ OLD=1552555613   # 2019-03-14 09:26:53 UTC
 touch -d @$OLD photo.png
 adb push photo.png /sdcard/Pictures/royal-wedding-photo.png
 adb shell touch -d @$OLD /sdcard/Pictures/royal-wedding-photo.png
+adb shell content call --uri content://media --method scan_file --arg /storage/emulated/0/Pictures/royal-wedding-photo.png >/dev/null 2>&1
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/royal-wedding-photo.png
 sleep 5
 MID=$(adb shell content query --uri content://media/external/images/media --projection _id:_display_name | grep royal-wedding | sed -E 's/.*_id=([0-9]+).*/\1/' | head -1)
@@ -42,7 +43,8 @@ log "media id=$MID pin=$PIN"
 
 curl -s -m 20 -c jar -o /dev/null "$URL/?pin=$PIN"
 ID=$(curl -s -m 20 -b jar $URL/api/list | python3 -c 'import sys,json;print(json.load(sys.stdin)[0]["id"])')
-curl -s -m 60 -b jar -R -o down.png $URL/f/$ID
+curl -s -m 60 -b jar -R -D headers.txt -o down.png $URL/f/$ID
+log "INFO media library date: $(adb shell content query --uri content://media/external/images/media --projection date_modified:_display_name | grep royal | tr -d '\r'); header: $(grep -i last-modified headers.txt | tr -d '\r')"
 log "INFO android $(adb shell getprop ro.build.version.release | tr -d '\r'): source date $(stat -c %Y photo.png), downloaded copy $(stat -c %Y down.png)"
 cmp photo.png down.png && log "PASS download from phone" || log "FAIL download from phone"
 
@@ -111,8 +113,9 @@ adb shell wm size 720x1560; adb shell wm density 320
 sleep 5
 shot 10b-small-phone
 adb shell wm size reset; adb shell wm density reset
-sleep 5
+sleep 10
 top
+[ "$(node acceptOffers text)" = "Download selected (3)" ] || log "INFO ticks changed by the screen resize: $(node acceptOffers text)"
 
 # one file with its own button
 read -r X Y <<< "$(desc 'Download browser-video.mp4')"
@@ -155,7 +158,9 @@ adb shell mkdir -p $CHOSEN
 tap_id changeFolder
 shot 6-folder-picker
 tap_text 'MyShare'
-tap_text '(use this folder|select)'
+sleep 3
+dump; grep -qi 'files in documents' ui.xml && tap_text 'MyShare'
+tap_text '(use this folder|select|allow access to.*)'
 tap_text 'allow'
 LABEL=$(label)
 echo "$LABEL" | grep -q MyShare && log "PASS folder chosen: $LABEL" || log "FAIL folder choice, shows: $LABEL"
@@ -165,6 +170,10 @@ touch -d @$OLD chosen.bin
 send chosen.bin chosen.bin
 same $CHOSEN/chosen.bin chosen.bin && log "PASS saved in chosen folder" || log "FAIL chosen folder upload"
 date_check $CHOSEN/chosen.bin $OLD "chosen folder"
+cp browser-photo.jpg holiday.jpg; touch -d @$OLD holiday.jpg
+send holiday.jpg holiday.jpg
+same $CHOSEN/holiday.jpg holiday.jpg && log "PASS photo saved in chosen folder" || log "FAIL photo in chosen folder"
+date_check $CHOSEN/holiday.jpg $OLD "photo in chosen folder"
 reveal folderName; shot 7b-received-notes
 adb shell ls $DL/chosen.bin >/dev/null 2>&1 && log "FAIL also saved in default folder" || true
 
