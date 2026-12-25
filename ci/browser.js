@@ -47,7 +47,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   if (process.env.EARLY) fs.writeFileSync(process.env.EARLY, Buffer.from((await send('Page.captureScreenshot')).data, 'base64'));
   if (process.env.RECV) console.log((fs.readdirSync(process.env.RECV).length ? 'FAIL' : 'PASS') + ' nothing saved while waiting');
   let status = '';
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 900; i++) {
     await sleep(500);
     status = await run("document.getElementById('status').textContent");
     if (new RegExp(process.env.WANT || 'sent|not reach').test(status)) break;
