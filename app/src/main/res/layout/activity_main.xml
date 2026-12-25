@@ -53,7 +53,7 @@
                             android:contentDescription="QR code to connect" android:padding="6dp" />
 
                         <TextView style="@style/Note" android:layout_marginTop="10dp"
-                            android:text="Scan with the other device, or open" />
+                            android:text="Other device: scan to get files or send them to you" />
 
                         <TextView android:id="@+id/url" style="@style/Note" android:tag="medium"
                             android:textColor="@color/teal_text" android:textIsSelectable="true"
@@ -139,6 +139,26 @@
                         android:layout_height="wrap_content" android:layout_weight="1" android:minHeight="36dp"
                         android:gravity="center_vertical" android:tag="medium" />
                 </LinearLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp" android:background="@drawable/bg_soft"
+                    android:gravity="center_vertical" android:padding="12dp">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:layout_marginEnd="10dp" android:orientation="vertical">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="Save to" android:textColor="@color/muted" android:textSize="12sp" />
+                        <TextView android:id="@+id/folderName" android:layout_width="match_parent"
+                            android:layout_height="wrap_content" android:ellipsize="start" android:maxLines="2"
+                            android:tag="medium" android:textColor="@color/ink" android:textSize="14sp" />
+                    </LinearLayout>
+                    <TextView android:id="@+id/changeFolder" android:layout_width="wrap_content"
+                        android:layout_height="40dp" android:background="@drawable/bg_rounded" android:gravity="center"
+                        android:paddingHorizontal="16dp" android:tag="medium" android:text="Change"
+                        android:textColor="@color/teal_text" android:textSize="13sp" />
+                </LinearLayout>
+                <TextView android:id="@+id/defaultFolder" android:layout_width="wrap_content"
+                    android:layout_height="40dp" android:gravity="center_vertical" android:paddingHorizontal="4dp"
+                    android:tag="medium" android:text="Use default folder" android:textColor="@color/teal_text"
+                    android:textSize="13sp" />
                 <LinearLayout android:id="@+id/receivedList" android:layout_width="match_parent"
                     android:layout_height="wrap_content" android:orientation="vertical" />
             </LinearLayout>
