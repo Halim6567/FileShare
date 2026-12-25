@@ -16,7 +16,7 @@ for n in ET.parse('ui.xml').iter('node'):
 PY
 }
 
-adb install -g app/build/outputs/apk/debug/app-debug.apk || { log "FAIL install"; exit 1; }
+adb install -g first.apk || { log "FAIL install"; exit 1; }
 adb logcat -c
 # the emulator's own launcher can hang after boot and cover the screen
 adb shell settings put global hide_error_dialogs 1
@@ -27,7 +27,10 @@ shot 1-idle
 
 cp shots/1-idle.png photo.png
 adb shell mkdir -p /sdcard/Pictures
+OLD=1552555613   # 2019-03-14 09:26:53 UTC
+touch -d @$OLD photo.png
 adb push photo.png /sdcard/Pictures/royal-wedding-photo.png
+adb shell touch -d @$OLD /sdcard/Pictures/royal-wedding-photo.png
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/royal-wedding-photo.png
 sleep 5
 MID=$(adb shell content query --uri content://media/external/images/media --projection _id:_display_name | grep royal-wedding | sed -E 's/.*_id=([0-9]+).*/\1/' | head -1)
@@ -39,7 +42,8 @@ log "media id=$MID pin=$PIN"
 
 curl -s -m 20 -c jar -o /dev/null "$URL/?pin=$PIN"
 ID=$(curl -s -m 20 -b jar $URL/api/list | python3 -c 'import sys,json;print(json.load(sys.stdin)[0]["id"])')
-curl -s -m 60 -b jar -o down.png $URL/f/$ID
+curl -s -m 60 -b jar -R -o down.png $URL/f/$ID
+log "INFO android $(adb shell getprop ro.build.version.release | tr -d '\r'): source date $(stat -c %Y photo.png), downloaded copy $(stat -c %Y down.png)"
 cmp photo.png down.png && log "PASS download from phone" || log "FAIL download from phone"
 
 DL=/sdcard/Download/FileShare
@@ -71,7 +75,7 @@ PY
 same() { adb pull "$1" got.bin >/dev/null 2>&1 && cmp -s "$2" got.bin; rc=$?; rm -f got.bin; return $rc; }
 
 # announce a file the way the web page does; prints its id
-offer() { curl -s -m 20 -b jar --data-binary "$(printf '%s\t%s' "$(stat -c%s "$1")" "$2")" $URL/offer | python3 -c 'import sys,json;print(json.load(sys.stdin)[0])'; }
+offer() { curl -s -m 20 -b jar --data-binary "$(printf '%s\t%s\t%s' "$(stat -c%s "$1")" "$(stat -c %Y "$1")000" "$2")" $URL/offer | python3 -c 'import sys,json;print(json.load(sys.stdin)[0])'; }
 put() { curl -s -m 120 -b jar -o /dev/null -w '%{http_code}' -T "$1" "$URL/upload?id=$2"; }
 # offer, press Download on the phone, then send
 send() { local id=$(offer "$1" "$2"); sleep 2; tap_id acceptOffers; log "sent $2: HTTP $(put "$1" $id)"; }
@@ -81,7 +85,11 @@ saved() { adb shell ls $DL 2>/dev/null | tr -d '\r'; }
 head -c 3000000 /dev/urandom > browser-photo.jpg
 head -c 25000000 /dev/urandom > browser-video.mp4
 BIG=unwanted-old-project-backup-files.zip
+dated() { [ "$(adb shell stat -c %Y "$1" | tr -d '\r')" = "$2" ]; }
+date_check() { if dated "$1" "$2"; then log "PASS original date kept: $3"; else log "FAIL date not kept: $3 (file $(adb shell stat -c %Y "$1" | tr -d '\r'), source $2)"; fi; }
 head -c 2000000 /dev/urandom > $BIG
+touch -d @$OLD browser-photo.jpg
+touch -d @$((OLD + 86400)) browser-video.mp4
 adb shell input keyevent HOME
 sleep 2
 WANT='^2 files sent to the phone\. 1 declined\.$' EARLY=shots/browser-waiting.png \
@@ -123,6 +131,8 @@ tap_id acceptOffers
 sleep 8
 same $DL/browser-photo.jpg browser-photo.jpg && log "PASS ticked file downloaded" || log "FAIL ticked file"
 saved | grep -q unwanted && log "FAIL unticked file was downloaded" || log "PASS unticked file not downloaded"
+date_check $DL/browser-photo.jpg $OLD "photo from the browser, default folder"
+date_check $DL/browser-video.mp4 $((OLD + 86400)) "video from the browser, default folder"
 top
 shot 13-after-download
 tap_id declineOffers
@@ -151,8 +161,11 @@ LABEL=$(label)
 echo "$LABEL" | grep -q MyShare && log "PASS folder chosen: $LABEL" || log "FAIL folder choice, shows: $LABEL"
 shot 7-folder-chosen
 head -c 4000000 /dev/urandom > chosen.bin
+touch -d @$OLD chosen.bin
 send chosen.bin chosen.bin
 same $CHOSEN/chosen.bin chosen.bin && log "PASS saved in chosen folder" || log "FAIL chosen folder upload"
+date_check $CHOSEN/chosen.bin $OLD "chosen folder"
+reveal folderName; shot 7b-received-notes
 adb shell ls $DL/chosen.bin >/dev/null 2>&1 && log "FAIL also saved in default folder" || true
 
 # 3. the choice survives closing the app
@@ -194,3 +207,10 @@ sleep 2
 
 adb logcat -d -s AndroidRuntime:E > shots/crash.txt
 grep -q FATAL shots/crash.txt && log "FAIL crash" || log "PASS no crash"
+
+
+# a newer build with the same key installs over this one; a different key does not
+adb install -r -g update.apk 2>&1 | grep -q Success && log "PASS update installs over the old app" || log "FAIL update install"
+adb shell dumpsys package $PKG | grep -q 'versionCode=100 ' && log "PASS new version in place" || log "FAIL version after update"
+adb install -r other-key.apk > other.txt 2>&1
+grep -q -E 'UPDATE_INCOMPATIBLE|signatures do not match' other.txt && log "PASS a different key is refused, as expected" || log "FAIL other key: $(cat other.txt)"
