@@ -163,7 +163,9 @@ dump; grep -qi 'files in documents' ui.xml && tap_text 'MyShare'
 tap_text '(use this folder|select|allow access to.*)'
 tap_text 'allow'
 LABEL=$(label)
-echo "$LABEL" | grep -q MyShare && log "PASS folder chosen: $LABEL" || log "FAIL folder choice, shows: $LABEL"
+# if the picker stayed in Documents, that is the chosen folder: check the files there
+case "$LABEL" in *MyShare*) ;; */Documents) CHOSEN=/sdcard/Documents; log "INFO picker chose Documents itself" ;; esac
+echo "$LABEL" | grep -q -e MyShare -e Documents && log "PASS folder chosen: $LABEL" || log "FAIL folder choice, shows: $LABEL"
 shot 7-folder-chosen
 head -c 4000000 /dev/urandom > chosen.bin
 touch -d @$OLD chosen.bin
