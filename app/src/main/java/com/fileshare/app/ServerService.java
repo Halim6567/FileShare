@@ -78,6 +78,7 @@ public class ServerService extends Service {
     public void onDestroy() {
         if (server != null) server.stop();
         server = null;
+        AndroidStore.cancelIncoming(this);
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         Runnable r = AndroidStore.onChange;
