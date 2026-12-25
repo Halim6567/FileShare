@@ -58,6 +58,16 @@ for n in ET.parse('ui.xml').iter('node'):
         break
 PY
 )"; [ -n "$X" ] && adb shell input tap $X $Y; sleep 3; }
+# centre of the view with this content description
+desc() { dump; python3 - "$1" <<'PY'
+import sys, re, xml.etree.ElementTree as ET
+for n in ET.parse('ui.xml').iter('node'):
+    if n.get('content-desc') == sys.argv[1]:
+        a, b, c, d = map(int, re.findall(r'\d+', n.get('bounds')))
+        print((a + c) // 2, (b + d) // 2)
+        break
+PY
+}
 same() { adb pull "$1" got.bin >/dev/null 2>&1 && cmp -s "$2" got.bin; rc=$?; rm -f got.bin; return $rc; }
 
 # announce a file the way the web page does; prints its id
@@ -70,11 +80,12 @@ saved() { adb shell ls $DL 2>/dev/null | tr -d '\r'; }
 # 1. a real browser picks three files; the app is in the background
 head -c 3000000 /dev/urandom > browser-photo.jpg
 head -c 25000000 /dev/urandom > browser-video.mp4
-head -c 2000000 /dev/urandom > unwanted.zip
+BIG=unwanted-old-project-backup-files.zip
+head -c 2000000 /dev/urandom > $BIG
 adb shell input keyevent HOME
 sleep 2
 WANT='^2 files sent to the phone\. 1 declined\.$' EARLY=shots/browser-waiting.png \
-  command node ci/browser.js "$URL/?pin=$PIN" shots/browser.png browser-photo.jpg browser-video.mp4 unwanted.zip > browser.log 2>&1 &
+  command node ci/browser.js "$URL/?pin=$PIN" shots/browser.png browser-photo.jpg browser-video.mp4 $BIG > browser.log 2>&1 &
 BROWSER=$!
 for i in $(seq 1 20); do sleep 2; adb shell dumpsys notification --noredact | grep -q 'Files waiting for you' && break; done
 adb shell dumpsys notification --noredact | grep -q 'Files waiting for you' && log "PASS notification while app is in background" || log "FAIL no notification"
@@ -84,16 +95,36 @@ shot 9-notification
 tap_text 'Files waiting for you'
 adb shell dumpsys activity activities | grep -m1 -E 'ResumedActivity' | grep -q $PKG && log "PASS notification opens the app" || { log "FAIL notification tap"; adb shell cmd statusbar collapse; adb shell am start -W -n $PKG/.MainActivity; }
 shot 10-choose
-[ "$(node acceptOffers text)" = "Download (3)" ] && log "PASS three files listed" || log "FAIL list, button: $(node acceptOffers text)"
-tap_text 'unwanted.zip'
-[ "$(node acceptOffers text)" = "Download (2)" ] && log "PASS unticked one file" || log "FAIL untick, button: $(node acceptOffers text)"
-shot 11-unticked
+[ "$(node acceptOffers text)" = "Download selected (3)" ] && log "PASS three files listed" || log "FAIL list, button: $(node acceptOffers text)"
+[ -n "$(desc 'Download browser-photo.jpg')" ] && [ -n "$(desc 'Download browser-video.mp4')" ] && [ -n "$(desc "Download $BIG")" ] && log "PASS every file has its own Download button" || log "FAIL per-file buttons"
+
+# a small phone (360 x 780 dp)
+adb shell wm size 720x1560; adb shell wm density 320
+sleep 5
+shot 10b-small-phone
+adb shell wm size reset; adb shell wm density reset
+sleep 5
+top
+
+# one file with its own button
+read -r X Y <<< "$(desc 'Download browser-video.mp4')"
+adb shell input tap $X $Y
+sleep 8
+same $DL/browser-video.mp4 browser-video.mp4 && log "PASS single button downloads that file" || log "FAIL single download"
+[ "$(saved | grep -c -e browser-photo -e unwanted)" = 0 ] && log "PASS the other files were not downloaded" || log "FAIL others saved too: $(saved)"
+[ "$(node acceptOffers text)" = "Download selected (2)" ] && log "PASS two still waiting" || log "FAIL after single, button: $(node acceptOffers text)"
+shot 11-one-downloaded
+
+# the rest by ticking
+tap_text "$BIG"
+[ "$(node acceptOffers text)" = "Download selected (1)" ] && log "PASS unticked one file" || log "FAIL untick, button: $(node acceptOffers text)"
+shot 12-unticked
 tap_id acceptOffers
 sleep 8
-same $DL/browser-photo.jpg browser-photo.jpg && same $DL/browser-video.mp4 browser-video.mp4 && log "PASS chosen browser files arrived" || log "FAIL browser files on phone"
+same $DL/browser-photo.jpg browser-photo.jpg && log "PASS ticked file downloaded" || log "FAIL ticked file"
 saved | grep -q unwanted && log "FAIL unticked file was downloaded" || log "PASS unticked file not downloaded"
 top
-shot 12-after-download
+shot 13-after-download
 tap_id declineOffers
 wait $BROWSER
 tee -a shots/result.txt < browser.log
