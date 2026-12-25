@@ -18,6 +18,19 @@ public final class TransferServer {
         }
     }
 
+    /** A file the browser wants to send. Nothing is transferred until the phone accepts it. */
+    public static final class Offer {
+        public enum State { PENDING, ACCEPTED, UPLOADING, DONE, DECLINED, FAILED }
+        public final String id, name;
+        public final long size;
+        public volatile State state = State.PENDING;
+        public volatile long received;
+        volatile long seen = System.currentTimeMillis();
+        Offer(String id, String name, long size) { this.id = id; this.name = name; this.size = size; }
+        /** False when the sender's page is closed or asleep. */
+        public boolean senderActive() { return System.currentTimeMillis() - seen < 10000; }
+    }
+
     public interface Upload {
         OutputStream stream();
         void commit() throws IOException;
@@ -30,6 +43,9 @@ public final class TransferServer {
         Upload create(String name) throws IOException;
         /** "title" or "body" web font, or null. */
         default byte[] font(String name) { return null; }
+        /** New files are waiting for the user's decision. */
+        default void offered(List<Offer> added) { }
+        default void offersChanged() { }
     }
 
     private static final int MAX_HEADER = 16 * 1024;
@@ -41,6 +57,9 @@ public final class TransferServer {
     private final Map<String, int[]> failures = new HashMap<>();
     private final Map<String, Long> blockedUntil = new HashMap<>();
     private int totalFailures;
+    private final Map<String, Offer> offers = new LinkedHashMap<>();
+    private final SecureRandom random = new SecureRandom();
+    private static final int MAX_WAITING = 200;
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private ServerSocket serverSocket;
     private ThreadPoolExecutor pool;
@@ -59,6 +78,33 @@ public final class TransferServer {
     public String pin() { return pin; }
 
     public int port() { return serverSocket == null ? 0 : serverSocket.getLocalPort(); }
+
+    public List<Offer> offers() {
+        synchronized (offers) { return new ArrayList<>(offers.values()); }
+    }
+
+    public void accept(Collection<String> ids) { decide(ids, true); }
+
+    public void decline(Collection<String> ids) { decide(ids, false); }
+
+    private void decide(Collection<String> ids, boolean yes) {
+        synchronized (offers) {
+            for (String id : ids) {
+                Offer o = offers.get(id);
+                if (o == null) continue;
+                if (o.state == Offer.State.PENDING || o.state == Offer.State.FAILED) {
+                    o.state = yes ? Offer.State.ACCEPTED : Offer.State.DECLINED;
+                } else if (!yes && o.state == Offer.State.ACCEPTED) {
+                    o.state = Offer.State.DECLINED;
+                }
+            }
+        }
+        store.offersChanged();
+    }
+
+    private static boolean finished(Offer o) {
+        return o.state == Offer.State.DONE || o.state == Offer.State.DECLINED;
+    }
 
     public void start() throws IOException {
         IOException last = null;
@@ -163,15 +209,91 @@ public final class TransferServer {
             text(out, 200, "application/json", listJson(), null);
         } else if ((method.equals("GET") || method.equals("HEAD")) && path.startsWith("/f/")) {
             download(out, path.substring(3), h.get("range"), method.equals("HEAD"));
+        } else if (method.equals("POST") && path.equals("/offer")) {
+            String body = body(in, h, 256 * 1024);
+            if (body == null) { text(out, 400, "text/plain", "bad request", null); return; }
+            offer(out, body);
+        } else if (method.equals("GET") && path.equals("/offers")) {
+            text(out, 200, "application/json", states(query.get("ids")), null);
+        } else if (method.equals("POST") && path.equals("/cancel")) {
+            String body = body(in, h, 16 * 1024);
+            if (body == null) { text(out, 400, "text/plain", "bad request", null); return; }
+            cancel(body);
+            text(out, 200, "text/plain", "ok", null);
         } else if (method.equals("PUT") && path.equals("/upload")) {
             if ("100-continue".equalsIgnoreCase(h.get("expect"))) {
                 out.write("HTTP/1.1 100 Continue\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                 out.flush();
             }
-            upload(in, out, query.get("name"), length(h));
+            upload(in, out, query.get("id"), length(h));
         } else {
             text(out, 404, "text/plain", "not found", null);
         }
+    }
+
+    private static String body(InputStream in, Map<String, String> h, int max) throws IOException {
+        long len = length(h);
+        if (len < 0 || len > max) return null;
+        byte[] body = new byte[(int) len];
+        new DataInputStream(in).readFully(body);
+        return new String(body, StandardCharsets.UTF_8);
+    }
+
+    /** One line per file: size, a tab, the URL-encoded name. Replies with the new ids. */
+    private void offer(OutputStream out, String body) throws IOException {
+        List<Offer> added = new ArrayList<>();
+        for (String line : body.split("\n")) {
+            int tab = line.indexOf('\t');
+            try {
+                long size = Long.parseLong(line.substring(0, Math.max(tab, 0)));
+                if (size < 0) throw new IllegalArgumentException();
+                String name = safeName(URLDecoder.decode(line.substring(tab + 1), "UTF-8"));
+                byte[] raw = new byte[8];
+                random.nextBytes(raw);
+                added.add(new Offer(String.format(Locale.US, "%016x", new java.math.BigInteger(1, raw)), name, size));
+            } catch (IllegalArgumentException | UnsupportedEncodingException e) {
+                text(out, 400, "text/plain", "bad request", null);
+                return;
+            }
+        }
+        synchronized (offers) {
+            offers.values().removeIf(TransferServer::finished);
+            if (offers.size() + added.size() > MAX_WAITING) {
+                text(out, 429, "text/plain", "too many files waiting", null);
+                return;
+            }
+            for (Offer o : added) offers.put(o.id, o);
+        }
+        StringBuilder ids = new StringBuilder("[");
+        for (Offer o : added) ids.append(ids.length() > 1 ? "," : "").append(json(o.id));
+        store.offered(added);
+        store.offersChanged();
+        text(out, 200, "application/json", ids.append(']').toString(), null);
+    }
+
+    private String states(String ids) {
+        StringBuilder s = new StringBuilder("{");
+        synchronized (offers) {
+            for (String id : (ids == null ? "" : ids).split(",")) {
+                if (id.isEmpty()) continue;
+                Offer o = offers.get(id);
+                if (o != null) o.seen = System.currentTimeMillis();
+                s.append(s.length() > 1 ? "," : "").append(json(id)).append(':')
+                 .append(json(o == null ? "unknown" : o.state.name().toLowerCase(Locale.US)));
+            }
+        }
+        return s.append('}').toString();
+    }
+
+    /** The sender closed the page. */
+    private void cancel(String ids) {
+        synchronized (offers) {
+            for (String id : ids.split(",")) {
+                Offer o = offers.get(id);
+                if (o != null && o.state != Offer.State.UPLOADING) offers.remove(id);
+            }
+        }
+        store.offersChanged();
     }
 
     private static long length(Map<String, String> h) {
@@ -308,38 +430,57 @@ public final class TransferServer {
         return base + ext;
     }
 
-    private void upload(InputStream in, OutputStream out, String name, long len) throws IOException {
-        if (len < 0) { text(out, 411, "text/plain", "length required", null); return; }
+    private void upload(InputStream in, OutputStream out, String id, long len) throws IOException {
+        Offer offer;
+        synchronized (offers) {
+            offer = offers.get(id);
+            if (offer == null || offer.state != Offer.State.ACCEPTED) offer = null;
+            else if (len == offer.size) {
+                offer.state = Offer.State.UPLOADING;
+                offer.received = 0;
+                offer.seen = System.currentTimeMillis();
+            }
+        }
+        if (offer == null) { text(out, 403, "text/plain", "not accepted on the phone", null); return; }
+        if (len != offer.size) { text(out, 400, "text/plain", "size does not match", null); return; }
+        store.offersChanged();
+        boolean saved = false;
+        try {
+            saved = save(in, offer);
+        } finally {
+            offer.state = saved ? Offer.State.DONE : Offer.State.FAILED;
+            store.offersChanged();
+        }
+        text(out, saved ? 200 : 500, "text/plain", saved ? "ok" : "upload failed", null);
+    }
+
+    private boolean save(InputStream in, Offer offer) {
         Upload up;
         try {
-            up = store.create(safeName(name));
+            up = store.create(offer.name);
         } catch (IOException | RuntimeException e) {
-            text(out, 500, "text/plain", "cannot create file", null);
-            return;
+            return false;
         }
         boolean done = false;
         try {
             byte[] buf = new byte[BUF];
-            long left = len;
+            long left = offer.size;
             try (OutputStream file = up.stream()) {
                 while (left > 0) {
                     int n = in.read(buf, 0, (int) Math.min(buf.length, left));
                     if (n < 0) throw new EOFException("upload cut off");
                     file.write(buf, 0, n);
                     left -= n;
+                    offer.received = offer.size - left;
                 }
             }
             up.commit();
             done = true;
-        } catch (IOException | RuntimeException e) {
-            up.abort();
-            done = true;
-            text(out, 500, "text/plain", "upload failed", null);
-            return;
+        } catch (IOException | RuntimeException ignored) {
         } finally {
             if (!done) up.abort();
         }
-        text(out, 200, "text/plain", "ok", null);
+        return done;
     }
 
     private static Map<String, String> params(String s) {

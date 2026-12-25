@@ -11,13 +11,17 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.text.format.Formatter;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.MimeTypeMap;
+import android.widget.CheckBox;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -32,8 +36,12 @@ import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 public class MainActivity extends Activity {
     private static final int PICK = 1;
@@ -41,6 +49,12 @@ public class MainActivity extends Activity {
     private static final int MAX_ROWS = 50;
 
     private Typeface titleFont, mediumFont, bodyFont;
+
+    /** Rows of the files waiting to be downloaded, by offer id. */
+    private final Map<String, View> offerRows = new LinkedHashMap<>();
+    private final Set<String> unchecked = new HashSet<>();
+    private final Handler ticker = new Handler(Looper.getMainLooper());
+    private final Runnable tick = this::refreshIncoming;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -63,6 +77,21 @@ public class MainActivity extends Activity {
         findViewById(R.id.clear).setOnClickListener(v -> {
             AndroidStore.SHARED.clear();
             refresh();
+        });
+
+        findViewById(R.id.acceptOffers).setOnClickListener(v -> {
+            TransferServer s = ServerService.server;
+            if (s != null) s.accept(choices(true));
+        });
+        findViewById(R.id.declineOffers).setOnClickListener(v -> {
+            TransferServer s = ServerService.server;
+            if (s != null) s.decline(choices(false));
+        });
+        findViewById(R.id.selectAll).setOnClickListener(v -> {
+            List<String> all = choices(false);
+            if (choices(true).size() < all.size()) unchecked.removeAll(all);
+            else unchecked.addAll(all);
+            refreshIncoming();
         });
 
         findViewById(R.id.changeFolder).setOnClickListener(v -> pickFolder());
@@ -192,12 +221,14 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         AndroidStore.onChange = () -> runOnUiThread(this::refresh);
+        AndroidStore.cancelIncoming(this);
         refresh();
     }
 
     @Override
     protected void onPause() {
         AndroidStore.onChange = null;
+        ticker.removeCallbacks(tick);
         super.onPause();
     }
 
@@ -210,7 +241,113 @@ public class MainActivity extends Activity {
         ((TextView) findViewById(id)).setText(value);
     }
 
+    /**
+     * The listed files the user can still decide on: only the ticked ones, or all of them
+     * including accepted files whose sender has gone quiet. Only what is on screen counts.
+     */
+    private List<String> choices(boolean tickedOnly) {
+        List<String> ids = new ArrayList<>();
+        TransferServer s = ServerService.server;
+        if (s == null) return ids;
+        for (TransferServer.Offer o : s.offers()) {
+            if (!offerRows.containsKey(o.id)) continue;
+            boolean stalled = o.state == TransferServer.Offer.State.ACCEPTED && !o.senderActive();
+            if (choosable(o) ? !tickedOnly || !unchecked.contains(o.id) : stalled && !tickedOnly) ids.add(o.id);
+        }
+        return ids;
+    }
+
+    private static boolean choosable(TransferServer.Offer o) {
+        return o.state == TransferServer.Offer.State.PENDING || o.state == TransferServer.Offer.State.FAILED;
+    }
+
+    private void refreshIncoming() {
+        ticker.removeCallbacks(tick);
+        TransferServer s = ServerService.server;
+        List<TransferServer.Offer> open = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        if (s != null) {
+            for (TransferServer.Offer o : s.offers()) {
+                if (o.state == TransferServer.Offer.State.DONE
+                        || o.state == TransferServer.Offer.State.DECLINED) continue;
+                open.add(o);
+                ids.add(o.id);
+            }
+        }
+        findViewById(R.id.incoming).setVisibility(open.isEmpty() ? View.GONE : View.VISIBLE);
+
+        // rebuild only when the set of files changes, so a redraw never swallows a tap
+        if (!ids.equals(new ArrayList<>(offerRows.keySet()))) {
+            boolean arrived = !offerRows.keySet().containsAll(ids);
+            LinearLayout list = (LinearLayout) findViewById(R.id.incomingList);
+            list.removeAllViews();
+            offerRows.clear();
+            for (TransferServer.Offer o : open) {
+                View row = getLayoutInflater().inflate(R.layout.row_offer, list, false);
+                applyFonts(row);
+                badge((ImageView) row.findViewById(R.id.badge), o.name);
+                ((TextView) row.findViewById(R.id.name)).setText(o.name);
+                row.setOnClickListener(v -> {
+                    if (!choosable(o)) return;
+                    if (!unchecked.remove(o.id)) unchecked.add(o.id);
+                    refreshIncoming();
+                });
+                offerRows.put(o.id, row);
+                list.addView(row);
+            }
+            if (arrived) ((ScrollView) findViewById(R.id.scroll)).smoothScrollTo(0, 0);
+        }
+        if (open.isEmpty()) return;
+
+        int waiting = 0, ticked = 0, stalled = 0;
+        for (TransferServer.Offer o : open) {
+            View row = offerRows.get(o.id);
+            boolean canChoose = choosable(o);
+            CheckBox check = (CheckBox) row.findViewById(R.id.check);
+            check.setVisibility(canChoose ? View.VISIBLE : View.INVISIBLE);
+            check.setChecked(canChoose && !unchecked.contains(o.id));
+            if (canChoose) {
+                waiting++;
+                if (check.isChecked()) ticked++;
+            }
+
+            String size = Formatter.formatFileSize(this, o.size);
+            String meta;
+            if (o.state == TransferServer.Offer.State.UPLOADING) {
+                meta = "Receiving\u2026 " + (o.size > 0 ? o.received * 100 / o.size : 0) + "% of " + size;
+            } else if (o.state == TransferServer.Offer.State.ACCEPTED) {
+                meta = o.senderActive() ? "Starting\u2026" : "Waiting for the sender's page";
+                if (!o.senderActive()) stalled++;
+            } else if (o.state == TransferServer.Offer.State.FAILED) {
+                meta = "Failed  \u00B7  " + size + "  \u00B7  tap Download to retry";
+            } else {
+                meta = o.senderActive() ? size : size + "  \u00B7  sender's page looks closed";
+            }
+            set(row, R.id.meta, meta);
+        }
+
+        View card = findViewById(R.id.incoming);
+        set(card, R.id.incomingTitle, waiting > 0 ? "Waiting for you  \u00B7  " + waiting : "Receiving");
+        findViewById(R.id.incomingNote).setVisibility(waiting > 0 ? View.VISIBLE : View.GONE);
+        findViewById(R.id.selectAll).setVisibility(waiting > 0 ? View.VISIBLE : View.GONE);
+        set(card, R.id.selectAll, ticked == waiting ? "Select none" : "Select all");
+        findViewById(R.id.incomingButtons).setVisibility(waiting + stalled > 0 ? View.VISIBLE : View.GONE);
+        set(card, R.id.acceptOffers, ticked > 0 ? "Download (" + ticked + ")" : "Download");
+        View accept = findViewById(R.id.acceptOffers);
+        accept.setEnabled(ticked > 0);
+        accept.setAlpha(ticked > 0 ? 1f : 0.45f);
+
+        ticker.postDelayed(tick, 700);
+    }
+
+    private static void set(View parent, int id, CharSequence value) {
+        TextView t = (TextView) parent.findViewById(id);
+        // setting the same text again would make screen readers repeat it
+        if (!value.toString().contentEquals(t.getText())) t.setText(value);
+    }
+
     private void refresh() {
+        refreshIncoming();
         TransferServer s = ServerService.server;
         List<String> ips = s == null ? new ArrayList<String>() : addresses();
 
@@ -273,6 +410,14 @@ public class MainActivity extends Activity {
     private void addRow(LinearLayout list, String name, String meta) {
         View row = getLayoutInflater().inflate(R.layout.row_file, list, false);
         applyFonts(row);
+        badge((ImageView) row.findViewById(R.id.badge), name);
+
+        ((TextView) row.findViewById(R.id.name)).setText(name);
+        ((TextView) row.findViewById(R.id.meta)).setText(meta);
+        list.addView(row);
+    }
+
+    private void badge(ImageView badge, String name) {
         int dot = name.lastIndexOf('.');
         String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.US);
         String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
@@ -288,14 +433,9 @@ public class MainActivity extends Activity {
         } else if (ext.equals("apk")) {
             icon = R.drawable.ic_apk; tint = R.color.apk; back = R.color.apk_bg;
         }
-        ImageView badge = (ImageView) row.findViewById(R.id.badge);
         badge.setImageResource(icon);
         badge.setColorFilter(color(tint));
         badge.setBackgroundTintList(ColorStateList.valueOf(color(back)));
-
-        ((TextView) row.findViewById(R.id.name)).setText(name);
-        ((TextView) row.findViewById(R.id.meta)).setText(meta);
-        list.addView(row);
     }
 
     private void addEmpty(LinearLayout list, String message) {

@@ -1,5 +1,9 @@
 package com.fileshare.app;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -39,6 +43,7 @@ final class AndroidStore implements TransferServer.Store {
         Received(String name, String note) { this.name = name; this.note = note; }
     }
     static volatile Runnable onChange;
+    private static final int INCOMING = 2;
 
     private final Context context;
 
@@ -118,6 +123,55 @@ final class AndroidStore implements TransferServer.Store {
 
     @Override
     public List<TransferServer.Item> shared() { return SHARED; }
+
+    /** Files are only listed at this point; the user decides what gets downloaded. */
+    @Override
+    public void offered(List<TransferServer.Offer> added) {
+        if (added.isEmpty()) return;
+        final String what = added.size() == 1 ? added.get(0).name : added.size() + " files";
+        new Handler(Looper.getMainLooper()).post(
+                () -> Toast.makeText(context, "Waiting for your OK: " + what, Toast.LENGTH_SHORT).show());
+        // the app sets onChange only while it is on screen
+        if (onChange == null) notifyIncoming(what);
+    }
+
+    @Override
+    public void offersChanged() {
+        changed();
+        TransferServer s = ServerService.server;
+        if (s == null) return;
+        for (TransferServer.Offer o : s.offers()) {
+            if (o.state == TransferServer.Offer.State.PENDING) return;
+        }
+        cancelIncoming(context);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void notifyIncoming(String what) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(new NotificationChannel(
+                    "incoming", "Incoming files", NotificationManager.IMPORTANCE_HIGH));
+            b = new Notification.Builder(context, "incoming");
+        } else {
+            b = new Notification.Builder(context)
+                    .setPriority(Notification.PRIORITY_HIGH)
+                    .setDefaults(Notification.DEFAULT_SOUND);
+        }
+        PendingIntent open = PendingIntent.getActivity(context, 0, new Intent(context, MainActivity.class),
+                PendingIntent.FLAG_IMMUTABLE);
+        manager.notify(INCOMING, b.setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle("Files waiting for you")
+                .setContentText(what + "  \u00B7  Tap to choose")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build());
+    }
+
+    static void cancelIncoming(Context context) {
+        ((NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(INCOMING);
+    }
 
     @Override
     public byte[] font(String name) {

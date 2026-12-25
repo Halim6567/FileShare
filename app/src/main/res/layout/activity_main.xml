@@ -10,7 +10,8 @@
     <View android:id="@+id/statusSpacer" android:layout_width="match_parent" android:layout_height="0dp"
         android:background="@color/teal_dark" />
 
-    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <ScrollView android:id="@+id/scroll" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1">
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical">
@@ -36,6 +37,38 @@
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="-48dp" android:clipToPadding="false" android:orientation="vertical"
                 android:paddingHorizontal="16dp" android:paddingBottom="20dp">
+
+                <!-- files the other side wants to send; nothing is saved until the user agrees -->
+                <LinearLayout android:id="@+id/incoming" style="@style/Card" android:layout_marginTop="0dp"
+                    android:layout_marginBottom="14dp" android:visibility="gone">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:gravity="center_vertical">
+                        <TextView android:id="@+id/incomingTitle" style="@style/Heading" android:layout_width="0dp"
+                            android:layout_height="wrap_content" android:layout_weight="1" android:minHeight="36dp"
+                            android:gravity="center_vertical" android:tag="medium" />
+                        <TextView android:id="@+id/selectAll" android:layout_width="wrap_content"
+                            android:layout_height="36dp" android:background="@drawable/bg_soft" android:gravity="center"
+                            android:paddingHorizontal="14dp" android:tag="medium" android:textColor="@color/teal_text"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+                    <TextView android:id="@+id/incomingNote" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:text="Nothing is saved until you tap Download."
+                        android:textColor="@color/muted" android:textSize="12sp" />
+                    <LinearLayout android:id="@+id/incomingList" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:orientation="vertical" />
+                    <LinearLayout android:id="@+id/incomingButtons" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:layout_marginTop="16dp">
+                        <Button android:id="@+id/declineOffers" android:layout_width="0dp" android:layout_height="50dp"
+                            android:layout_marginEnd="10dp" android:layout_weight="2"
+                            android:background="@drawable/bg_button_stop" android:stateListAnimator="@null"
+                            android:tag="medium" android:text="Decline all" android:textAllCaps="false"
+                            android:textColor="@color/coral" android:textSize="14sp" />
+                        <Button android:id="@+id/acceptOffers" android:layout_width="0dp" android:layout_height="50dp"
+                            android:layout_weight="3" android:background="@drawable/bg_button_primary"
+                            android:stateListAnimator="@null" android:tag="medium" android:textAllCaps="false"
+                            android:textColor="@color/card" android:textSize="15sp" />
+                    </LinearLayout>
+                </LinearLayout>
 
                 <LinearLayout style="@style/Card" android:gravity="center_horizontal" android:layout_marginTop="0dp">
 
