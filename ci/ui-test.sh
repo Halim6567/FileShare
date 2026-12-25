@@ -70,7 +70,7 @@ same() { adb pull "$1" got.bin >/dev/null 2>&1 && cmp -s "$2" got.bin; rc=$?; rm
 # 1. a real browser picks files and sends them to the app
 head -c 3000000 /dev/urandom > browser-photo.jpg
 head -c 25000000 /dev/urandom > browser-video.mp4
-node ci/browser.js "$URL/?pin=$PIN" shots/browser.png browser-photo.jpg browser-video.mp4 | tee -a shots/result.txt
+command node ci/browser.js "$URL/?pin=$PIN" shots/browser.png browser-photo.jpg browser-video.mp4 | tee -a shots/result.txt
 same $DL/browser-photo.jpg browser-photo.jpg && same $DL/browser-video.mp4 browser-video.mp4 && log "PASS browser files arrived on the phone" || log "FAIL browser files on phone"
 sleep 3
 reveal folderName; shot 3-lists
